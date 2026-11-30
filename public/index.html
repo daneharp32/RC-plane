@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#101923">
   <meta name="description" content="Share completed RC airplane flights with your flying group.">
   <title>Flyers</title>
-  <link rel="stylesheet" href="/styles.css?v=weekly-challenge-20261130">
-  <script src="/app.js?v=weekly-challenge-20261130" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=challenge-requests-20261130">
+  <script src="/app.js?v=challenge-requests-20261130" defer></script>
 </head>
 <body>
   <div class="site-shell">
@@ -137,7 +137,11 @@
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3.5 10 8.5-7 8.5 7v10a1 1 0 0 1-1 1h-5.5v-7h-4v7H4.5a1 1 0 0 1-1-1z"/></svg>
             <span>Feed</span>
           </button>
-          <button id="group-tab" class="nav-tab" type="button">
+          <button id="challenge-tab" class="nav-tab" type="button" hidden>
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8L12 3Z"/><path d="M8 21h8"/></svg>
+            <span>Challenge</span>
+          </button>
+                    <button id="group-tab" class="nav-tab" type="button">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21H3z"/><path d="M8 21v-6h8v6M12 3v5"/></svg>
             <span>Group</span>
           </button>
@@ -428,24 +432,6 @@
             <span id="group-role-badge" class="admin-badge">Member</span>
           </div>
 
-          <section id="challenge-progress-panel" class="panel challenge-progress-panel">
-            <div class="admin-panel-heading">
-              <div>
-                <p class="eyebrow">WEEKLY FLIGHT CHALLENGE</p>
-                <h3>52-week challenge</h3>
-                <p id="challenge-progress-detail" class="muted">Loading the group's weekly progress…</p>
-              </div>
-              <span id="challenge-progress-status" class="challenge-status">Loading</span>
-            </div>
-            <div class="challenge-overview-stats">
-              <article><span>Current week</span><strong id="challenge-current-week">—</strong></article>
-              <article><span>Weeks remaining</span><strong id="challenge-weeks-remaining">52</strong></article>
-            </div>
-            <div id="challenge-participant-stats" class="challenge-participant-list" aria-live="polite">
-              <p class="muted">Loading participant progress…</p>
-            </div>
-          </section>
-
           <section class="panel group-members-panel group-members-primary">
             <div class="admin-panel-heading">
               <div>
@@ -520,6 +506,89 @@
           </div>
           <p class="group-owner-transfer-note" id="group-owner-transfer-note" hidden>As the group owner, transfer ownership to another participant before leaving.</p>
         </section>
+        <section id="challenge-view" class="view-section challenge-view" hidden>
+          <div class="feed-intro challenge-page-intro">
+            <div>
+              <p class="eyebrow">THE 52-WEEK JOURNEY</p>
+              <h2>Group challenge</h2>
+              <p id="challenge-progress-detail" class="muted">Loading the group's weekly progress…</p>
+            </div>
+            <span id="challenge-progress-status" class="challenge-status">Loading</span>
+          </div>
+
+          <section id="challenge-progress-panel" class="panel challenge-progress-panel">
+            <div class="challenge-overview-stats">
+              <article><span>Current week</span><strong id="challenge-current-week">—</strong></article>
+              <article><span>Weeks remaining</span><strong id="challenge-weeks-remaining">52</strong></article>
+              <article><span>Your cover credits left</span><strong id="challenge-cover-allowance">3 / 3</strong></article>
+            </div>
+            <div class="challenge-stats-heading">
+              <h3>Everyone's progress</h3>
+              <p class="muted">One flight earns one weekly credit. A participant can receive up to three shared credits during the entire challenge.</p>
+            </div>
+            <div id="challenge-participant-stats" class="challenge-participant-list" aria-live="polite">
+              <p class="muted">Loading participant progress…</p>
+            </div>
+          </section>
+
+          <section class="panel challenge-request-panel">
+            <div class="admin-panel-heading">
+              <div>
+                <p class="eyebrow">ASK YOUR CREW</p>
+                <h3>Request a flight for a week</h3>
+                <p class="muted">Choose a group member and a week. They'll see your request here and can log a flight to count for both of you.</p>
+              </div>
+            </div>
+            <form id="challenge-request-form">
+              <div class="challenge-request-fields">
+                <label class="field">
+                  <span>Ask someone</span>
+                  <select id="challenge-request-target" required>
+                    <option value="">Choose a participant</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>For which week?</span>
+                  <select id="challenge-request-week" required>
+                    <option value="">Choose a week</option>
+                  </select>
+                </label>
+              </div>
+              <p id="challenge-request-help" class="field-hint">You can receive shared weekly credit up to three times during this challenge.</p>
+              <div class="challenge-request-submit">
+                <p id="challenge-request-message" class="form-message" role="status" aria-live="polite"></p>
+                <button id="challenge-request-send" class="button button-primary" type="submit">Send request</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel challenge-requests-panel">
+            <div class="admin-panel-heading">
+              <div>
+                <p class="eyebrow">YOUR CREW NEEDS YOU</p>
+                <h3>Requests sent to you</h3>
+                <p class="muted">When you're able to fly, log a real flight during the requested week to count it for both of you.</p>
+              </div>
+              <span id="challenge-incoming-count" class="admin-count">0</span>
+            </div>
+            <div id="challenge-incoming-list" class="challenge-request-list">
+              <p class="muted">No one has requested a flight from you.</p>
+            </div>
+          </section>
+
+          <section class="panel challenge-requests-panel">
+            <div class="admin-panel-heading">
+              <div>
+                <p class="eyebrow">YOUR REQUESTS</p>
+                <h3>Requests you've sent</h3>
+              </div>
+            </div>
+            <div id="challenge-outgoing-list" class="challenge-request-list">
+              <p class="muted">You haven't sent any requests yet.</p>
+            </div>
+          </section>
+        </section>
+
         <section id="admin-view" class="view-section admin-view" hidden>
           <div class="feed-intro">
             <div>
