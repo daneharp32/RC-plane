@@ -582,8 +582,11 @@ function renderChallengeProgress(data) {
   if (challenge.status === "scheduled") detail = "The challenge starts " + start + ". Each week is a seven-day period.";
   else if (challenge.status === "active") detail = "Week " + (progress.currentWeek || 1) + " is underway. " +
     "The challenge runs " + start + " through " + end + ". Fly only when the location, weather, and conditions are safe.";
-  else if (challenge.status === "ended") detail = "The challenge ended " +
-    formatDate(challenge.endedAt || challenge.endDate) + ". Final weekly totals are shown below.";
+  else if (challenge.status === "ended") {
+    detail = "The challenge ended " +
+      formatDate(challenge.endedAt || challenge.endDate) + ". Final weekly totals are shown below.";
+    if (progress.weeksNotRun) detail += " " + progress.weeksNotRun + " scheduled week(s) did not take place.";
+  }
   $("#challenge-progress-detail").textContent = detail;
 
   const people = Array.isArray(progress.participants) ? progress.participants : [];
@@ -1424,7 +1427,7 @@ $("#admin-start-challenge-button").addEventListener("click", async function () {
     return;
   }
   const label = $("#admin-challenge-status").textContent === "Ended" ? "restart" : "start";
-  if (!window.confirm("Are you sure you want to " + label + " the optional 52-week challenge?")) return;
+  if (!window.confirm("Are you sure you want to " + label + " the 52-week challenge?")) return;
   const button = $("#admin-start-challenge-button");
   setBusy(button, true, "Saving…");
   showMessage($("#admin-challenge-message"), "", false);
@@ -1851,7 +1854,9 @@ $("#post-form").addEventListener("submit", async function (event) {
     });
     const weeklyCredit = published.challengeCredit;
     const successMessage = weeklyCredit && weeklyCredit.coveredUserCredited
-      ? "Your flight counted for you and " + weeklyCredit.coveredUsername + " (week " + weeklyCredit.weekNumber + ")."
+      ? (weeklyCredit.youCredited
+          ? "Your flight counted for you and " + weeklyCredit.coveredUsername + " (week " + weeklyCredit.weekNumber + ")."
+          : "Your flight counted for " + weeklyCredit.coveredUsername + " (week " + weeklyCredit.weekNumber + "). Your own weekly credit was already complete.")
       : (weeklyCredit && !weeklyCredit.youCredited
           ? "Flight logged. Your weekly credit was already complete."
           : "Your flight log has been posted.");
