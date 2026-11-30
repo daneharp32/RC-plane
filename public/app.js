@@ -33,6 +33,7 @@ let selectedPlanes = [];
 let flightHangarPlanes = [];
 let adminFlyingSpots = [];
 let challengeData = null;
+let pendingCoverRequest = null;
 let flightPlanesLoadToken = 0;
 let flightPlaneLoadTimer = null;
 let selectedPhotoBase64 = "";
@@ -569,6 +570,7 @@ function renderChallengeProgress(data) {
   const status = $("#challenge-progress-status");
   status.textContent = labels[challenge.status] || "Not started";
   status.dataset.status = challenge.status || "not_started";
+  $("#challenge-tab").hidden = !challenge.startDate || challenge.status === "not_started";
 
   const current = challenge.status === "active"
     ? "Week " + (progress.currentWeek || 1) + " / 52"
@@ -590,6 +592,10 @@ function renderChallengeProgress(data) {
   $("#challenge-progress-detail").textContent = detail;
 
   const people = Array.isArray(progress.participants) ? progress.participants : [];
+  const self = people.find(function (person) { return currentUser && person.id === currentUser.id; });
+  $("#challenge-cover-allowance").textContent = self
+    ? Math.max(0, 3 - Number(self.coverCount || 0)) + " / 3"
+    : "3 / 3";
   $("#challenge-participant-stats").innerHTML = people.length
     ? people.map(function (person) {
         const isSelf = currentUser && person.id === currentUser.id;
@@ -598,9 +604,12 @@ function renderChallengeProgress(data) {
           '<span><small>Completed</small><b>' + person.weeksCompleted + ' / 52</b></span>' +
           '<span><small>Missed</small><b>' + person.weeksMissed + '</b></span>' +
           '<span><small>Weeks left</small><b>' + person.weeksLeft + '</b></span>' +
+          '<span><small>Covered</small><b>' + (person.coverCount || 0) + ' / 3</b></span>' +
         '</article>';
       }).join("")
     : '<p class="muted">No group participants are available yet.</p>';
+
+  renderChallengeRequestPanels(data);
 }
 
 function renderCoverForOptions() {
@@ -628,17 +637,130 @@ function renderCoverForOptions() {
   const people = challengeData.progress && Array.isArray(challengeData.progress.participants)
     ? challengeData.progress.participants : [];
   select.innerHTML = '<option value="">Just me</option>' + people
-    .filter(function (person) { return !currentUser || person.id !== currentUser.id; })
+    .filter(function (person) { return (!currentUser || person.id !== currentUser.id) && Number(person.coversRemaining == null ? 3 : person.coversRemaining) > 0; })
     .map(function (person) {
       const alreadyComplete = Array.isArray(person.weekIndices) && person.weekIndices.includes(weekIndex);
       return '<option value="' + escapeHtml(person.id) + '"' + (alreadyComplete ? ' disabled' : '') + '>' +
         escapeHtml(person.username) + (alreadyComplete ? ' · already completed this week' : '') + '</option>';
     }).join("");
-  if (priorValue && Array.from(select.options).some(function (option) {
+  if (pendingCoverRequest && pendingCoverRequest.weekIndex === weekIndex) {
+    select.value = pendingCoverRequest.userId;
+    $("#cover-request-context").hidden = false;
+    $("#cover-request-context").textContent = "You are logging for " + pendingCoverRequest.username +
+      " for week " + (pendingCoverRequest.weekIndex + 1) + ". Make sure the flight date above falls within that week.";
+  } else {
+    $("#cover-request-context").hidden = !pendingCoverRequest;
+    if (pendingCoverRequest) {
+      $("#cover-request-context").textContent = "This request is for week " + (pendingCoverRequest.weekIndex + 1) +
+        ". Change the flight date above to a date in that week to select " + pendingCoverRequest.username + ".";
+    }
+  }
+  if (!pendingCoverRequest && priorValue && Array.from(select.options).some(function (option) {
     return option.value === priorValue && !option.disabled;
   })) select.value = priorValue;
-  else select.value = "";
+  else if (!pendingCoverRequest || pendingCoverRequest.weekIndex !== weekIndex) select.value = "";
   field.hidden = false;
+}
+
+function challengeWeekDates(challenge, weekIndex) {
+  if (!challenge || !challenge.startDate || weekIndex < 0) return null;
+  const start = new Date(challenge.startDate + "T00:00:00.000Z");
+  start.setUTCDate(start.getUTCDate() + weekIndex * 7);
+  const end = new Date(start.getTime());
+  end.setUTCDate(end.getUTCDate() + 6);
+  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+}
+
+function renderChallengeRequestPanels(data) {
+  const challenge = data.challenge || { status: "not_started" };
+  const progress = data.progress || {};
+  const requests = data.requests || { incoming: [], outgoing: [] };
+  const people = Array.isArray(progress.participants) ? progress.participants : [];
+  const self = people.find(function (person) { return currentUser && person.id === currentUser.id; });
+  const coverRemaining = self ? Math.max(0, 3 - Number(self.coverCount || 0)) : 3;
+  const target = $("#challenge-request-target");
+  const week = $("#challenge-request-week");
+  if (!target || !week) return;
+
+  const previousTarget = target.value;
+  const pendingWeeks = new Set((requests.outgoing || [])
+    .filter(function (item) { return item.status === "pending"; })
+    .map(function (item) { return String(item.weekIndex); }));
+  target.innerHTML = '<option value="">Choose a participant</option>' + people
+    .filter(function (person) { return !currentUser || person.id !== currentUser.id; })
+    .map(function (person) {
+      return '<option value="' + escapeHtml(person.id) + '">' + escapeHtml(person.username) + '</option>';
+    }).join("");
+  if (previousTarget && Array.from(target.options).some(function (item) { return item.value === previousTarget; })) {
+    target.value = previousTarget;
+  }
+
+  const firstWeek = Math.max(0, Number(progress.currentWeek || 1) - 1);
+  const canRequest = challenge.status === "active" && coverRemaining > 0;
+  week.innerHTML = '<option value="">Choose a week</option>';
+  if (canRequest) {
+    for (let index = firstWeek; index < 52; index += 1) {
+      const dates = challengeWeekDates(challenge, index);
+      const completed = self && Array.isArray(self.weekIndices) && self.weekIndices.includes(index);
+      const pending = pendingWeeks.has(String(index));
+      if (completed || pending) continue;
+      const option = document.createElement("option");
+      option.value = String(index + 1);
+      option.textContent = "Week " + (index + 1) + (dates ? " · " + formatDate(dates.start) + "–" + formatDate(dates.end) : "");
+      week.appendChild(option);
+    }
+  }
+  const canSend = canRequest && week.options.length > 1 && target.options.length > 1;
+  $("#challenge-request-form").hidden = !canRequest;
+  $("#challenge-request-send").disabled = !canSend;
+  $("#challenge-request-help").textContent = coverRemaining > 0
+    ? "You can receive shared weekly credit " + coverRemaining + " more time" + (coverRemaining === 1 ? "" : "s") + " during this challenge. You can have one pending request per week."
+    : "You've used all three shared-credit allowances for this challenge.";
+  if (!canRequest) {
+    $("#challenge-request-help").textContent = challenge.status === "ended"
+      ? "The challenge has ended, so new cover requests are closed."
+      : (challenge.status === "scheduled"
+          ? "You can send cover requests once the challenge begins."
+          : "You have used all three shared-credit allowances for this challenge.");
+  } else if (target.options.length <= 1) {
+    $("#challenge-request-help").textContent = "There are no other group participants to ask yet.";
+  } else if (week.options.length <= 1) {
+    $("#challenge-request-help").textContent = "You already have weekly credit or a pending request for all remaining weeks.";
+  }
+
+  const incoming = Array.isArray(requests.incoming) ? requests.incoming : [];
+  $("#challenge-incoming-count").textContent = String(incoming.length);
+  $("#challenge-incoming-list").innerHTML = incoming.length
+    ? incoming.map(function (item) {
+        const dates = challengeWeekDates(challenge, item.weekIndex);
+        return '<article class="challenge-request-row">' +
+          '<div class="challenge-request-copy"><strong>' + escapeHtml(item.requesterUsername) + ' asked you to cover week ' + item.weekNumber + '</strong>' +
+          '<small>' + (dates ? escapeHtml(formatDate(dates.start) + " – " + formatDate(dates.end)) : "Weekly flight request") +
+          ' · Received ' + escapeHtml(formatTimestamp(item.createdAt)) + '</small></div>' +
+          '<div class="challenge-request-actions">' +
+            '<button class="button button-primary button-small" type="button" data-log-for-request="' + escapeHtml(item.id) +
+            '" data-requester-id="' + escapeHtml(item.requesterId) + '" data-requester-name="' + escapeHtml(item.requesterUsername) +
+            '" data-request-week="' + item.weekIndex + '">Log a flight for them</button>' +
+            '<button class="button button-quiet button-small" type="button" data-decline-cover-request="' + escapeHtml(item.id) + '">Decline</button>' +
+          '</div></article>';
+      }).join("")
+    : '<p class="muted challenge-no-requests">No one has requested a flight from you.</p>';
+
+  const outgoing = Array.isArray(requests.outgoing) ? requests.outgoing : [];
+  const statusLabels = { pending: "Waiting for reply", fulfilled: "Completed", declined: "Declined", cancelled: "Cancelled" };
+  $("#challenge-outgoing-list").innerHTML = outgoing.length
+    ? outgoing.map(function (item) {
+        const dates = challengeWeekDates(challenge, item.weekIndex);
+        const action = item.status === "pending"
+          ? '<button class="button button-quiet button-small" type="button" data-cancel-cover-request="' + escapeHtml(item.id) + '">Cancel</button>'
+          : "";
+        return '<article class="challenge-request-row">' +
+          '<div class="challenge-request-copy"><strong>' + escapeHtml(item.requestedUsername) + ' · Week ' + item.weekNumber + '</strong>' +
+          '<small>' + (dates ? escapeHtml(formatDate(dates.start) + " – " + formatDate(dates.end)) : "Weekly flight request") +
+          ' · ' + escapeHtml(statusLabels[item.status] || item.status) + '</small></div>' +
+          '<div class="challenge-request-actions">' + action + '</div></article>';
+      }).join("")
+    : '<p class="muted challenge-no-requests">You haven't sent any requests yet.</p>';
 }
 
 async function loadChallengeData() {
@@ -647,10 +769,8 @@ async function loadChallengeData() {
     renderChallengeProgress(challengeData);
     renderCoverForOptions();
   } catch (error) {
-    if (!$("#challenge-progress-panel").hidden) {
-      $("#challenge-progress-detail").textContent = error.message || "Weekly challenge progress could not be loaded.";
-      $("#challenge-participant-stats").innerHTML = "";
-    }
+    $("#challenge-progress-detail").textContent = error.message || "Weekly challenge progress could not be loaded.";
+    $("#challenge-participant-stats").innerHTML = "";
     challengeData = null;
     renderCoverForOptions();
   }
@@ -880,6 +1000,7 @@ function switchView(view) {
   const isHangar = view === "hangar";
   const isSettings = view === "settings";
   const isGroup = view === "group";
+  const isChallenge = view === "challenge";
   const isAdminView = view === "admin";
   if (!isLog) {
     flightPlanesLoadToken += 1;
@@ -895,18 +1016,21 @@ function switchView(view) {
   $("#hangar-view").hidden = !isHangar;
   $("#settings-view").hidden = !isSettings;
   $("#group-view").hidden = !isGroup;
+  $("#challenge-view").hidden = !isChallenge;
   $("#admin-view").hidden = !isAdminView;
   $("#feed-tab").classList.toggle("active", isFeed);
   $("#my-logs-tab").classList.toggle("active", isMine);
   $("#hangar-tab").classList.toggle("active", isHangar);
   $("#settings-tab").classList.toggle("active", isSettings);
   $("#group-tab").classList.toggle("active", isGroup);
+  $("#challenge-tab").classList.toggle("active", isChallenge);
   $("#admin-tab").classList.toggle("active", isAdminView);
   $("#feed-tab").toggleAttribute("aria-current", isFeed);
   $("#my-logs-tab").toggleAttribute("aria-current", isMine);
   $("#hangar-tab").toggleAttribute("aria-current", isHangar);
   $("#settings-tab").toggleAttribute("aria-current", isSettings);
   $("#group-tab").toggleAttribute("aria-current", isGroup);
+  $("#challenge-tab").toggleAttribute("aria-current", isChallenge);
   $("#admin-tab").toggleAttribute("aria-current", isAdminView);
 
   if (isFeed) {
@@ -926,6 +1050,7 @@ function switchView(view) {
   if (view === "hangar") loadHangar();
   if (view === "settings") loadSettings();
   if (isGroup) loadGroupPanel();
+  if (isChallenge) loadChallengeData();
   if (isAdminView) loadAdminPanel();
   if (isLog) {
     selectedPlanes = [];
@@ -1354,6 +1479,7 @@ $("#logout-button").addEventListener("click", async function () {
 });
 
 
+$("#challenge-tab").addEventListener("click", function () { switchView("challenge"); });
 $("#admin-tab").addEventListener("click", function () { switchView("admin"); });
 
 $("#admin-add-flying-spot-button").addEventListener("click", function () {
@@ -1818,6 +1944,78 @@ $("#remove-photo-button").addEventListener("click", function () {
 
 $("#post-flight-date").addEventListener("change", renderCoverForOptions);
 
+$("#challenge-request-form").addEventListener("submit", async function (event) {
+  event.preventDefault();
+  const button = $("#challenge-request-send");
+  showMessage($("#challenge-request-message"), "", false);
+  const targetUserId = $("#challenge-request-target").value;
+  const weekNumber = Number($("#challenge-request-week").value);
+  if (!targetUserId || !Number.isInteger(weekNumber)) {
+    showMessage($("#challenge-request-message"), "Choose a participant and week first.", false);
+    return;
+  }
+  setBusy(button, true, "Sending…");
+  try {
+    await api("/api/challenge/requests", {
+      method: "POST",
+      body: { targetUserId: targetUserId, weekNumber: weekNumber }
+    });
+    showMessage($("#challenge-request-message"), "Your request was sent.", true);
+    await loadChallengeData();
+    toast("Cover request sent.");
+  } catch (error) {
+    showMessage($("#challenge-request-message"), error.message, false);
+  } finally {
+    setBusy(button, false);
+  }
+});
+
+$("#challenge-incoming-list").addEventListener("click", async function (event) {
+  const logButton = event.target.closest("[data-log-for-request]");
+  if (logButton) {
+    pendingCoverRequest = {
+      requestId: logButton.getAttribute("data-log-for-request"),
+      userId: logButton.getAttribute("data-requester-id"),
+      username: logButton.getAttribute("data-requester-name"),
+      weekIndex: Number(logButton.getAttribute("data-request-week"))
+    };
+    switchView("log");
+    renderCoverForOptions();
+    return;
+  }
+  const declineButton = event.target.closest("[data-decline-cover-request]");
+  if (!declineButton) return;
+  const requestId = declineButton.getAttribute("data-decline-cover-request");
+  setBusy(declineButton, true, "Declining…");
+  try {
+    await api("/api/challenge/requests/" + encodeURIComponent(requestId) + "/decline", {
+      method: "POST", body: {}
+    });
+    await loadChallengeData();
+    toast("Request declined.");
+  } catch (error) {
+    toast(error.message);
+    declineButton.disabled = false;
+  }
+});
+
+$("#challenge-outgoing-list").addEventListener("click", async function (event) {
+  const button = event.target.closest("[data-cancel-cover-request]");
+  if (!button) return;
+  const requestId = button.getAttribute("data-cancel-cover-request");
+  setBusy(button, true, "Cancelling…");
+  try {
+    await api("/api/challenge/requests/" + encodeURIComponent(requestId) + "/cancel", {
+      method: "POST", body: {}
+    });
+    await loadChallengeData();
+    toast("Request cancelled.");
+  } catch (error) {
+    toast(error.message);
+    button.disabled = false;
+  }
+});
+
 $("#post-form").addEventListener("submit", async function (event) {
   event.preventDefault();
   // currentTarget is only reliable during the synchronous event dispatch.
@@ -1853,6 +2051,7 @@ $("#post-form").addEventListener("submit", async function (event) {
       }
     });
     const weeklyCredit = published.challengeCredit;
+    pendingCoverRequest = null;
     const successMessage = weeklyCredit && weeklyCredit.coveredUserCredited
       ? (weeklyCredit.youCredited
           ? "Your flight counted for you and " + weeklyCredit.coveredUsername + " (week " + weeklyCredit.weekNumber + ")."
