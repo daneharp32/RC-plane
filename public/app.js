@@ -474,6 +474,7 @@ async function loadAdminPanel() {
 
     const data = await api("/api/admin/overview");
     renderAdminOverview(data);
+    await loadChallengeData();
     showMessage($("#admin-message"), "", false);
   } catch (error) {
     const message = error && error.message ? error.message : "The administrator dashboard could not be loaded.";
@@ -570,7 +571,7 @@ function renderChallengeProgress(data) {
   const status = $("#challenge-progress-status");
   status.textContent = labels[challenge.status] || "Not started";
   status.dataset.status = challenge.status || "not_started";
-  $("#challenge-tab").hidden = !challenge.startDate || challenge.status === "not_started";
+  $("#challenge-tab").hidden = challenge.status !== "active" && challenge.status !== "ended";
 
   const current = challenge.status === "active"
     ? "Week " + (progress.currentWeek || 1) + " / 52"
