@@ -631,6 +631,11 @@ function renderCoverForOptions() {
   if (!eligible) {
     field.hidden = true;
     select.innerHTML = '<option value="">Just me</option>';
+    $("#cover-request-context").hidden = !pendingCoverRequest;
+    if (pendingCoverRequest) {
+      $("#cover-request-context").textContent = "This request is for week " + (pendingCoverRequest.weekIndex + 1) +
+        ". Choose a flight date inside that challenge week to count it.";
+    }
     return;
   }
 
@@ -2053,6 +2058,7 @@ $("#post-form").addEventListener("submit", async function (event) {
     });
     const weeklyCredit = published.challengeCredit;
     pendingCoverRequest = null;
+    $("#cover-request-context").hidden = true;
     const successMessage = weeklyCredit && weeklyCredit.coveredUserCredited
       ? (weeklyCredit.youCredited
           ? "Your flight counted for you and " + weeklyCredit.coveredUsername + " (week " + weeklyCredit.weekNumber + ")."
