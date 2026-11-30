@@ -609,6 +609,49 @@ async function ensureGroupSchema(db) {
   groupSchemaReady = true;
 }
 
+let challengeCreditsSchemaReady = false;
+
+async function ensureChallengeCreditsSchema(db) {
+  if (challengeCreditsSchemaReady) return;
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS challenge_week_credits (" +
+    "id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, " +
+    "challenge_start_date TEXT NOT NULL, week_index INTEGER NOT NULL CHECK(week_index >= 0 AND week_index < 52), " +
+    "user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, " +
+    "flight_post_id TEXT NOT NULL REFERENCES flight_posts(id) ON DELETE CASCADE, " +
+    "credited_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, " +
+    "credit_type TEXT NOT NULL CHECK(credit_type IN ('self','cover')), created_at TEXT NOT NULL, " +
+    "UNIQUE(group_id, challenge_start_date, week_index, user_id))"
+  ).run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_challenge_credits_post ON challenge_week_credits(flight_post_id)").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_challenge_credits_member ON challenge_week_credits(group_id, challenge_start_date, user_id)").run();
+
+  const migration = await db.prepare(
+    "SELECT name FROM app_migrations WHERE name = 'weekly_challenge_52_weeks_v1'"
+  ).first();
+  if (!migration) {
+    await db.prepare(
+      "UPDATE group_challenge_settings SET end_date = date(start_date, '+363 days') " +
+      "WHERE status = 'active' AND start_date IS NOT NULL AND end_date = date(start_date, '+359 days')"
+    ).run();
+    await db.prepare(
+      "INSERT OR IGNORE INTO challenge_week_credits " +
+      "(id, group_id, challenge_start_date, week_index, user_id, flight_post_id, credited_by_user_id, credit_type, created_at) " +
+      "SELECT 'legacy-' || p.id || '-' || replace(cs.start_date, '-', ''), p.group_id, cs.start_date, " +
+      "CAST((julianday(p.flight_date) - julianday(cs.start_date)) / 7 AS INTEGER), " +
+      "p.user_id, p.id, p.user_id, 'self', p.created_at " +
+      "FROM flight_posts p JOIN group_challenge_settings cs ON cs.group_id = p.group_id " +
+      "WHERE p.post_type = 'flight' AND p.group_id IS NOT NULL AND cs.start_date IS NOT NULL " +
+      "AND p.flight_date >= cs.start_date AND p.flight_date <= cs.end_date " +
+      "AND CAST((julianday(p.flight_date) - julianday(cs.start_date)) / 7 AS INTEGER) BETWEEN 0 AND 51"
+    ).run();
+    await db.prepare(
+      "INSERT OR IGNORE INTO app_migrations (name, applied_at) VALUES ('weekly_challenge_52_weeks_v1', ?)"
+    ).bind(new Date().toISOString()).run();
+  }
+  challengeCreditsSchemaReady = true;
+}
+
 async function groupSummary(db, groupId, viewer) {
   const [group, members, bans] = await Promise.all([
     db.prepare(
@@ -863,20 +906,7 @@ async function handleUpdateSettings(request, env, user) {
 }
 
 async function handleParticipants(env, user) {
-  const result = await env.DB.prepare(
-    "SELECT u.id, u.username, up.avatar_base64, " +
-    "(SELECT COUNT(DISTINCT CAST((julianday(p.flight_date) - julianday(cs.start_date)) / 7 AS INTEGER)) " +
-    "FROM flight_posts p WHERE p.user_id = u.id AND p.group_id = ? AND p.post_type = 'flight' AND cs.start_date IS NOT NULL " +
-    "AND p.flight_date >= cs.start_date AND p.flight_date <= " +
-    "CASE WHEN cs.status = 'ended' AND cs.ended_at IS NOT NULL THEN cs.ended_at ELSE cs.end_date END) AS weeks_completed " +
-    "FROM group_members gm JOIN users u ON u.id = gm.user_id " +
-    "LEFT JOIN user_profiles up ON up.user_id = u.id " +
-    "LEFT JOIN group_challenge_settings cs ON cs.group_id = gm.group_id " +
-    "LEFT JOIN user_moderation m ON m.user_id = u.id " +
-    "WHERE gm.group_id = ? AND m.user_id IS NULL ORDER BY u.username COLLATE NOCASE"
-  ).bind(user.groupId, user.groupId).all();
-
-  const participants = result.results || [];
+  const challengeData = await readChallengeProgress(env.DB, user.groupId);
   const hangarRows = await env.DB.prepare(
     "SELECT h.user_id, h.name FROM hangar_planes h " +
     "JOIN group_members gm ON gm.user_id = h.user_id " +
@@ -889,16 +919,9 @@ async function handleParticipants(env, user) {
     if (!planeMap.has(row.user_id)) planeMap.set(row.user_id, []);
     planeMap.get(row.user_id).push(row.name);
   }
-
   return json({
-    participants: participants.map(function (row) {
-      return {
-        id: row.id,
-        username: row.username,
-        avatarBase64: row.avatar_base64 || "",
-        weeksCompleted: row.weeks_completed || 0,
-        planes: planeMap.get(row.id) || []
-      };
+    participants: challengeData.progress.participants.map(function (person) {
+      return Object.assign({}, person, { planes: planeMap.get(person.id) || [] });
     })
   });
 }
@@ -983,8 +1006,84 @@ async function readChallengeState(db, groupId) {
   return challengePublicState(row);
 }
 
+function daysBetweenDates(startDate, endDate) {
+  if (!isValidDate(startDate) || !isValidDate(endDate)) return 0;
+  return Math.floor((Date.parse(endDate + "T00:00:00.000Z") - Date.parse(startDate + "T00:00:00.000Z")) / 86400000);
+}
+
+async function readChallengeProgress(db, groupId) {
+  const challenge = await readChallengeState(db, groupId);
+  const [memberResult, creditResult] = await Promise.all([
+    db.prepare(
+      "SELECT u.id, u.username, COALESCE(up.avatar_base64, '') AS avatar_base64 " +
+      "FROM group_members gm JOIN users u ON u.id = gm.user_id " +
+      "LEFT JOIN user_profiles up ON up.user_id = u.id " +
+      "LEFT JOIN user_moderation m ON m.user_id = u.id " +
+      "WHERE gm.group_id = ? AND m.user_id IS NULL ORDER BY u.username COLLATE NOCASE"
+    ).bind(groupId).all(),
+    challenge.startDate
+      ? db.prepare(
+          "SELECT user_id, week_index FROM challenge_week_credits " +
+          "WHERE group_id = ? AND challenge_start_date = ? ORDER BY week_index"
+        ).bind(groupId, challenge.startDate).all()
+      : Promise.resolve({ results: [] })
+  ]);
+
+  const today = localToday();
+  let closedWeeks = 0;
+  if (challenge.startDate) {
+    if (challenge.status === "ended") {
+      const lastDay = challenge.endedAt && challenge.endedAt < challenge.endDate
+        ? challenge.endedAt
+        : challenge.endDate;
+      closedWeeks = Math.max(0, Math.min(52, Math.floor((daysBetweenDates(challenge.startDate, lastDay) + 1) / 7)));
+    } else if (challenge.status === "active") {
+      closedWeeks = Math.max(0, Math.min(52, Math.floor(daysBetweenDates(challenge.startDate, today) / 7)));
+    }
+  }
+
+  const creditMap = new Map();
+  for (const row of creditResult.results || []) {
+    if (!creditMap.has(row.user_id)) creditMap.set(row.user_id, new Set());
+    creditMap.get(row.user_id).add(Number(row.week_index));
+  }
+
+  const participants = (memberResult.results || []).map(function (row) {
+    const weeks = creditMap.get(row.id) || new Set();
+    let missedWeeks = 0;
+    for (let week = 0; week < closedWeeks; week += 1) {
+      if (!weeks.has(week)) missedWeeks += 1;
+    }
+    const weeksCompleted = weeks.size;
+    return {
+      id: row.id,
+      username: row.username,
+      avatarBase64: row.avatar_base64 || "",
+      weeksCompleted: weeksCompleted,
+      weeksMissed: missedWeeks,
+      weeksLeft: challenge.status === "ended" ? 0 : Math.max(0, 52 - weeksCompleted - missedWeeks),
+      weekIndices: Array.from(weeks).sort(function (a, b) { return a - b; })
+    };
+  });
+
+  const currentWeek = challenge.status === "scheduled"
+    ? 0
+    : (challenge.status === "active" ? Math.min(52, closedWeeks + 1) : closedWeeks);
+  return {
+    challenge: challenge,
+    progress: {
+      totalWeeks: 52,
+      currentWeek: currentWeek,
+      closedWeeks: closedWeeks,
+      weeksRemaining: challenge.status === "ended" ? 0 : Math.max(0, 52 - closedWeeks),
+      weeksNotRun: challenge.status === "ended" ? Math.max(0, 52 - closedWeeks) : 0,
+      participants: participants
+    }
+  };
+}
+
 async function handleChallengeStatus(env, user) {
-  return json({ challenge: await readChallengeState(env.DB, user.groupId) });
+  return json(await readChallengeProgress(env.DB, user.groupId));
 }
 
 async function readGroupFlyingSpots(db, groupId) {
@@ -1036,8 +1135,8 @@ async function handleUpdateGroupFlyingSpots(request, env, admin) {
 }
 
 async function handleAdminOverview(env, admin) {
-  const [challenge, posts, users, flyingSpots] = await Promise.all([
-    readChallengeState(env.DB, admin.groupId),
+  const [challengeData, posts, users, flyingSpots] = await Promise.all([
+    readChallengeProgress(env.DB, admin.groupId),
     env.DB.prepare(
       "SELECT p.id, p.flight_date, p.spot, p.other_spot AS otherSpot, p.description, p.post_type AS postType, p.created_at, u.username " +
       "FROM flight_posts p JOIN users u ON u.id = p.user_id WHERE p.group_id = ? " +
@@ -1052,7 +1151,8 @@ async function handleAdminOverview(env, admin) {
     readGroupFlyingSpots(env.DB, admin.groupId)
   ]);
   return json({
-    challenge: challenge,
+    challenge: challengeData.challenge,
+    progress: challengeData.progress,
     flyingSpots: flyingSpots,
     posts: posts.results || [],
     users: (users.results || []).map(function (row) {
@@ -1085,11 +1185,11 @@ async function handleAdminStartChallenge(request, env, admin) {
 
   const current = await readChallengeState(env.DB, admin.groupId);
   if (current.status === "active" || current.status === "scheduled") {
-    return errorResponse("The 360-day challenge is already underway.", 409);
+    return errorResponse("The 52-week challenge is already underway.", 409);
   }
 
   const end = new Date(startDate + "T00:00:00.000Z");
-  end.setUTCDate(end.getUTCDate() + 359);
+  end.setUTCDate(end.getUTCDate() + 363);
   const endDate = end.toISOString().slice(0, 10);
   await env.DB.prepare(
     "UPDATE group_challenge_settings SET status = 'active', start_date = ?, end_date = ?, ended_at = NULL, " +
@@ -1121,6 +1221,7 @@ function publicPost(row) {
     id: row.id,
     username: row.username,
     avatarBase64: row.avatar_base64 || "",
+    alsoForUsername: row.also_for_username || "",
     flightDate: row.flight_date,
     spot: row.spot,
     otherSpot: row.other_spot,
@@ -1170,6 +1271,7 @@ async function handleCreatePost(request, env, user) {
   const planes = Array.isArray(body.planes) ? body.planes : [];
   const photoMime = typeof body.photoMime === "string" ? body.photoMime : "";
   const photoBase64 = typeof body.photoBase64 === "string" ? body.photoBase64 : "";
+  const coverForUserId = typeof body.coverForUserId === "string" ? body.coverForUserId.trim() : "";
 
   if (!isValidDate(flightDate)) return errorResponse("Please choose a valid flight date.");
   if (flightDate > localToday()) return errorResponse("A flight date cannot be in the future.");
@@ -1223,27 +1325,107 @@ async function handleCreatePost(request, env, user) {
     return errorResponse("“" + missingPlane + "” is not in your Hangar. Add it to your Hangar before logging this flight.");
   }
 
+  let challengeStartDate = "";
+  let challengeWeekIndex = -1;
+  let coveredUsername = "";
+  if (coverForUserId) {
+    if (!/^[A-Za-z0-9_-]{10,40}$/.test(coverForUserId)) {
+      return errorResponse("Please choose a valid group participant.");
+    }
+    if (coverForUserId === user.id) {
+      return errorResponse("Choose a different participant to receive the shared weekly credit.");
+    }
+  }
+
+  const challengeRow = await env.DB.prepare(
+    "SELECT status, start_date, end_date, ended_at FROM group_challenge_settings WHERE group_id = ?"
+  ).bind(user.groupId).first();
+  const latestChallengeDate = challengeRow && challengeRow.ended_at && challengeRow.ended_at < challengeRow.end_date
+    ? challengeRow.ended_at
+    : (challengeRow ? challengeRow.end_date : null);
+  const dateIsInChallenge = Boolean(
+    challengeRow && challengeRow.start_date && challengeRow.end_date &&
+    flightDate >= challengeRow.start_date && flightDate <= latestChallengeDate &&
+    (challengeRow.status === "active" || challengeRow.status === "ended")
+  );
+  if (coverForUserId && !dateIsInChallenge) {
+    return errorResponse("That flight date is outside the group's 52-week challenge, so it cannot be shared for weekly credit.");
+  }
+  if (dateIsInChallenge) {
+    challengeStartDate = challengeRow.start_date;
+    challengeWeekIndex = Math.floor(daysBetweenDates(challengeStartDate, flightDate) / 7);
+    if (challengeWeekIndex < 0 || challengeWeekIndex > 51) {
+      return errorResponse("That flight date is outside the 52 weekly periods of the challenge.");
+    }
+  }
+
+  if (coverForUserId) {
+    const coveredMember = await env.DB.prepare(
+      "SELECT u.id, u.username FROM users u JOIN group_members gm ON gm.user_id = u.id AND gm.group_id = ? " +
+      "LEFT JOIN user_moderation m ON m.user_id = u.id WHERE u.id = ? AND m.user_id IS NULL"
+    ).bind(user.groupId, coverForUserId).first();
+    if (!coveredMember) return errorResponse("That participant is no longer in your group.", 404);
+    coveredUsername = coveredMember.username;
+    const existingCredit = await env.DB.prepare(
+      "SELECT id FROM challenge_week_credits WHERE group_id = ? AND challenge_start_date = ? AND week_index = ? AND user_id = ?"
+    ).bind(user.groupId, challengeStartDate, challengeWeekIndex, coverForUserId).first();
+    if (existingCredit) {
+      return errorResponse(coveredUsername + " already has weekly credit for that week. Choose someone else or log the flight for yourself.", 409);
+    }
+  }
+
   const id = randomId();
   const createdAt = new Date().toISOString();
-  await env.DB.prepare(
-    "INSERT INTO flight_posts " +
-    "(id, user_id, group_id, flight_date, spot, other_spot, planes_json, description, photo_mime, photo_base64, created_at) " +
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-  ).bind(
-    id,
-    user.id,
-    user.groupId,
-    flightDate,
-    spot,
-    otherSpot,
-    JSON.stringify(cleanPlanes),
-    description,
-    photoMime,
-    photoBase64,
-    createdAt
-  ).run();
+  const statements = [
+    env.DB.prepare(
+      "INSERT INTO flight_posts " +
+      "(id, user_id, group_id, flight_date, spot, other_spot, planes_json, description, photo_mime, photo_base64, created_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      id, user.id, user.groupId, flightDate, spot, otherSpot,
+      JSON.stringify(cleanPlanes), description, photoMime, photoBase64, createdAt
+    )
+  ];
 
-  return json({ ok: true, id: id, createdAt: createdAt }, 201);
+  if (dateIsInChallenge) {
+    statements.push(env.DB.prepare(
+      "INSERT OR IGNORE INTO challenge_week_credits " +
+      "(id, group_id, challenge_start_date, week_index, user_id, flight_post_id, credited_by_user_id, credit_type, created_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, 'self', ?)"
+    ).bind(randomId(), user.groupId, challengeStartDate, challengeWeekIndex, user.id, id, user.id, createdAt));
+    if (coverForUserId) {
+      statements.push(env.DB.prepare(
+        "INSERT INTO challenge_week_credits " +
+        "(id, group_id, challenge_start_date, week_index, user_id, flight_post_id, credited_by_user_id, credit_type, created_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, 'cover', ?)"
+      ).bind(randomId(), user.groupId, challengeStartDate, challengeWeekIndex, coverForUserId, id, user.id, createdAt));
+    }
+  }
+
+  let writeResults;
+  try {
+    writeResults = await env.DB.batch(statements);
+  } catch (error) {
+    const message = error && error.message ? error.message.toLowerCase() : "";
+    if (coverForUserId && (message.includes("unique") || message.includes("constraint"))) {
+      return errorResponse("That participant's week was just credited by another flight. Refresh the form and choose someone else.", 409);
+    }
+    throw error;
+  }
+
+  const ownCreditResult = dateIsInChallenge ? writeResults[1] : null;
+  const coverCreditResult = coverForUserId ? writeResults[2] : null;
+  return json({
+    ok: true,
+    id: id,
+    createdAt: createdAt,
+    challengeCredit: dateIsInChallenge ? {
+      weekNumber: challengeWeekIndex + 1,
+      youCredited: Boolean(ownCreditResult && ownCreditResult.meta && ownCreditResult.meta.changes > 0),
+      coveredUserCredited: Boolean(coverCreditResult && coverCreditResult.meta && coverCreditResult.meta.changes > 0),
+      coveredUsername: coveredUsername
+    } : null
+  }, 201);
 }
 
 async function handleFeed(request, env, user) {
@@ -1261,9 +1443,12 @@ async function handleFeed(request, env, user) {
   let sql =
     "SELECT p.id, p.flight_date, p.spot, p.other_spot, p.planes_json, " +
     "p.description, p.photo_mime, p.photo_base64, p.post_type, p.created_at, u.username, " +
-    "COALESCE(up.avatar_base64, '') AS avatar_base64 " +
+    "COALESCE(up.avatar_base64, '') AS avatar_base64, " +
+    "COALESCE((SELECT covered.username FROM challenge_week_credits c " +
+    "JOIN users covered ON covered.id = c.user_id " +
+    "WHERE c.flight_post_id = p.id AND c.credit_type = 'cover' LIMIT 1), '') AS also_for_username " +
     "FROM flight_posts p JOIN users u ON u.id = p.user_id " +
-    "LEFT JOIN user_profiles up ON up.user_id = u.id WHERE 1 = 1";
+    "LEFT JOIN user_profiles up ON up.user_id = p.user_id WHERE 1 = 1";
   const bindings = [user.groupId];
   sql += " AND p.group_id = ?";
   if (mineOnly) {
@@ -1315,11 +1500,12 @@ async function routeApi(request, env) {
   await ensureAdminSchema(env.DB);
   await ensureProfileHangarSchema(env.DB);
   await ensureGroupSchema(env.DB);
+  await ensureChallengeCreditsSchema(env.DB);
 
   if (method === "GET" && path === "/api/health") {
     try {
       await env.DB.prepare("SELECT 1 AS ok").first();
-      const requiredTables = ["users", "sessions", "flights", "rate_limits", "flight_posts", "user_moderation", "challenge_settings", "user_profiles", "hangar_planes", "groups", "group_members", "group_bans", "group_challenge_settings", "group_flying_spots", "app_migrations"];
+      const requiredTables = ["users", "sessions", "flights", "rate_limits", "flight_posts", "user_moderation", "challenge_settings", "user_profiles", "hangar_planes", "groups", "group_members", "group_bans", "group_challenge_settings", "group_flying_spots", "challenge_week_credits", "app_migrations"];
       const tableRows = await env.DB.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table'"
       ).all();
@@ -1449,7 +1635,7 @@ async function routeApi(request, env) {
   if (method === "GET" && path === "/api/participants") {
     const auth = await requireGroup(request, env.DB);
     if (auth.response) return auth.response;
-    return handleParticipants(env);
+    return handleParticipants(env, auth.user);
   }
 
   if (method === "GET" && path === "/api/hangar") {
