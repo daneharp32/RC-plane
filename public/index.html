@@ -595,89 +595,109 @@
             <div>
               <p class="eyebrow">PRIVATE CONTROLS</p>
               <h2>Administrator dashboard</h2>
-              <p class="muted">Group owners and administrators can manage this group's posts, weekly challenge, and regular members.</p>
+              <p class="muted">Group owners and administrators can manage group setup, community activity, and member access.</p>
             </div>
             <span class="admin-badge">Administrator</span>
           </div>
 
-          <section class="panel admin-panel flying-spots-admin-panel">
-            <div class="admin-panel-heading">
+          <section class="admin-category" aria-labelledby="admin-group-settings-title">
+            <div class="admin-category-heading">
               <div>
-                <p class="eyebrow">GROUP SETTINGS</p>
-                <h3>Flying spots</h3>
-                <p class="muted">Set the locations everyone in this group can choose when logging a flight. “Other” is always available.</p>
+                <p class="eyebrow">GROUP SETUP</p>
+                <h3 id="admin-group-settings-title">Group settings</h3>
+                <p class="muted">Configure where the group flies and manage the 52-week challenge.</p>
               </div>
-              <span class="admin-count" id="admin-flying-spot-count">0</span>
             </div>
-            <div class="admin-spot-entry-row">
-              <label class="field">
-                <span>Add a flying spot</span>
-                <input id="admin-flying-spot-input" type="text" maxlength="50" placeholder="e.g. North Field">
-              </label>
-              <button id="admin-add-flying-spot-button" class="button button-quiet" type="button">＋ Add spot</button>
+            <div class="admin-management-grid">
+              <section class="panel admin-panel flying-spots-admin-panel">
+                <div class="admin-panel-heading">
+                  <div>
+                    <p class="eyebrow">FLYING LOCATIONS</p>
+                    <h3>Flying spots</h3>
+                    <p class="muted">Set the locations everyone can choose when logging a flight. “Other” is always available.</p>
+                  </div>
+                  <span class="admin-count" id="admin-flying-spot-count">0</span>
+                </div>
+                <div class="admin-spot-entry-row">
+                  <label class="field">
+                    <span>Add a flying spot</span>
+                    <input id="admin-flying-spot-input" type="text" maxlength="50" placeholder="e.g. North Field">
+                  </label>
+                  <button id="admin-add-flying-spot-button" class="button button-quiet" type="button">＋ Add spot</button>
+                </div>
+                <div id="admin-flying-spots-list" class="admin-spot-list" aria-live="polite">
+                  <p class="muted">Loading group flying spots…</p>
+                </div>
+                <div class="admin-spot-save-row">
+                  <small>Up to 20 spots · Names must be 2–50 characters.</small>
+                  <button id="admin-save-flying-spots-button" class="button button-primary" type="button">Save flying spots</button>
+                </div>
+                <p id="admin-flying-spots-message" class="form-message" role="status" aria-live="polite"></p>
+              </section>
+
+              <section class="panel admin-panel challenge-admin-panel">
+                <div class="admin-panel-heading">
+                  <div>
+                    <p class="eyebrow">WEEKLY TRACKER</p>
+                    <h3>52-week challenge</h3>
+                    <p class="muted">Track completed and missed weeks. A participant can receive shared credit up to three times. Never fly in unsafe conditions just to protect a streak.</p>
+                  </div>
+                  <span id="admin-challenge-status" class="challenge-status">Not started</span>
+                </div>
+                <p id="admin-challenge-detail" class="muted">The challenge has not started.</p>
+                <div class="admin-challenge-actions">
+                  <label class="field admin-date-field">
+                    <span>Challenge start date</span>
+                    <input id="admin-challenge-start-date" type="date">
+                  </label>
+                  <div class="admin-action-buttons">
+                    <button id="admin-start-challenge-button" class="button button-primary" type="button">Start 52-week challenge</button>
+                    <button id="admin-end-challenge-button" class="button button-quiet danger-button" type="button" hidden>End challenge</button>
+                  </div>
+                </div>
+                <p id="admin-challenge-message" class="form-message" role="status" aria-live="polite"></p>
+              </section>
             </div>
-            <div id="admin-flying-spots-list" class="admin-spot-list" aria-live="polite">
-              <p class="muted">Loading group flying spots…</p>
-            </div>
-            <div class="admin-spot-save-row">
-              <small>Up to 20 spots · Names must be 2–50 characters.</small>
-              <button id="admin-save-flying-spots-button" class="button button-primary" type="button">Save flying spots</button>
-            </div>
-            <p id="admin-flying-spots-message" class="form-message" role="status" aria-live="polite"></p>
           </section>
 
-          <section class="panel admin-panel challenge-admin-panel">
-            <div class="admin-panel-heading">
+          <section class="admin-category" aria-labelledby="admin-community-management-title">
+            <div class="admin-category-heading">
               <div>
-                <p class="eyebrow">GROUP SETTINGS</p>
-                <h3>52-week challenge</h3>
-                <p class="muted">Each week is a seven-day period. The app tracks completed and missed weeks. One flight can count for one other member, but each participant can receive shared credit no more than three times during the challenge. Never fly in unsafe conditions just to protect a streak.</p>
-              </div>
-              <span id="admin-challenge-status" class="challenge-status">Not started</span>
-            </div>
-            <p id="admin-challenge-detail" class="muted">The challenge has not started.</p>
-            <div class="admin-challenge-actions">
-              <label class="field admin-date-field">
-                <span>Challenge start date</span>
-                <input id="admin-challenge-start-date" type="date">
-              </label>
-              <div class="admin-action-buttons">
-                <button id="admin-start-challenge-button" class="button button-primary" type="button">Start 52-week challenge</button>
-                <button id="admin-end-challenge-button" class="button button-quiet danger-button" type="button" hidden>End challenge</button>
+                <p class="eyebrow">COMMUNITY MANAGEMENT</p>
+                <h3 id="admin-community-management-title">Members and content</h3>
+                <p class="muted">Review group posts and manage participant access.</p>
               </div>
             </div>
-            <p id="admin-challenge-message" class="form-message" role="status" aria-live="polite"></p>
+            <div class="admin-management-grid">
+              <section class="panel admin-panel">
+                <div class="admin-panel-heading">
+                  <div>
+                    <p class="eyebrow">CONTENT MODERATION</p>
+                    <h3>Community posts</h3>
+                  </div>
+                  <span class="admin-count" id="admin-post-count">0</span>
+                </div>
+                <p class="muted">Review posts shared with the group. Deleting a post also removes its stored photo.</p>
+                <div id="admin-posts-list" class="admin-list">
+                  <p class="muted">Loading posts…</p>
+                </div>
+              </section>
+
+              <section class="panel admin-panel">
+                <div class="admin-panel-heading">
+                  <div>
+                    <p class="eyebrow">MEMBER ACCESS</p>
+                    <h3>Manage users</h3>
+                  </div>
+                  <span class="admin-count" id="admin-user-count">0</span>
+                </div>
+                <p class="muted">Suspend or restore group members. Their posts and flight history are kept when access is suspended.</p>
+                <div id="admin-users-list" class="admin-list">
+                  <p class="muted">Loading users…</p>
+                </div>
+              </section>
+            </div>
           </section>
-
-          <div class="admin-management-grid">
-            <section class="panel admin-panel">
-              <div class="admin-panel-heading">
-                <div>
-                  <p class="eyebrow">MODERATION</p>
-                  <h3>Community posts</h3>
-                </div>
-                <span class="admin-count" id="admin-post-count">0</span>
-              </div>
-              <p class="muted">All community posts are listed. Deleting a post also removes its stored photo.</p>
-              <div id="admin-posts-list" class="admin-list">
-                <p class="muted">Loading posts…</p>
-              </div>
-            </section>
-
-            <section class="panel admin-panel">
-              <div class="admin-panel-heading">
-                <div>
-                  <p class="eyebrow">ACCOUNT ACCESS</p>
-                  <h3>Manage users</h3>
-                </div>
-                <span class="admin-count" id="admin-user-count">0</span>
-              </div>
-              <p class="muted">Kicking a user suspends their account and revokes their sessions. Their posts are kept. You can restore access later.</p>
-              <div id="admin-users-list" class="admin-list">
-                <p class="muted">Loading users…</p>
-              </div>
-            </section>
-          </div>
           <p id="admin-message" class="form-message" role="status" aria-live="polite"></p>
         </section>
       </section>
