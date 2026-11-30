@@ -245,7 +245,10 @@ function renderFunPost(post) {
 
 function renderPost(post) {
   if (post.postType === "fun") return renderFunPost(post);
-  const photoSrc = "data:image/jpeg;base64," + post.photoBase64;
+  const photo = post.photoBase64
+    ? '<div class="post-photo-wrap"><img class="post-photo" src="data:image/jpeg;base64,' +
+      escapeHtml(post.photoBase64) + '" alt="RC plane at ' + escapeHtml(spotLabel(post)) + '" loading="lazy"></div>'
+    : "";
   const planes = Array.isArray(post.planes) ? post.planes : [];
   const initial = post.username ? post.username.slice(0, 1).toUpperCase() : "?";
   const description = post.description
@@ -261,8 +264,7 @@ function renderPost(post) {
       '<time class="post-time" datetime="' + escapeHtml(post.createdAt) + '">' +
         escapeHtml(formatTimestamp(post.createdAt)) + "</time>" +
     "</header>" +
-    '<div class="post-photo-wrap"><img class="post-photo" src="' + photoSrc +
-      '" alt="RC plane at ' + escapeHtml(spotLabel(post)) + '" loading="lazy"></div>' +
+    photo +
     '<div class="post-body">' +
       '<div class="post-meta"><span class="post-chip flight-kind">✈ FLIGHT LOG</span><span class="post-chip spot">⌖ ' + escapeHtml(spotLabel(post)) +
       '</span><span class="post-chip">✈ ' + planes.length + (planes.length === 1 ? " plane" : " planes") + "</span>" +
@@ -2035,12 +2037,6 @@ $("#post-form").addEventListener("submit", async function (event) {
     $("#flight-plane-options").focus();
     return;
   }
-  if (!selectedPhotoBase64) {
-    showMessage($("#post-message"), "Please upload a photo of your RC plane at the flying spot.", false);
-    $("#post-photo").click();
-    return;
-  }
-
   setBusy(button, true, "Publishing...");
   try {
     const published = await api("/api/posts", {
@@ -2052,7 +2048,7 @@ $("#post-form").addEventListener("submit", async function (event) {
         planes: selectedPlanes.slice(),
         coverForUserId: $("#cover-for-participant").value || "",
         description: $("#post-description").value.trim(),
-        photoMime: "image/jpeg",
+        photoMime: selectedPhotoBase64 ? "image/jpeg" : "",
         photoBase64: selectedPhotoBase64
       }
     });
