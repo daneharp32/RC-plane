@@ -1416,9 +1416,17 @@ async function handleAdminEndChallenge(env, admin) {
   if (current.status !== "active" && current.status !== "scheduled") {
     return errorResponse("There is no active challenge to end.", 409);
   }
+  const endedAt = localToday();
   await env.DB.prepare(
     "UPDATE group_challenge_settings SET status = 'ended', ended_at = ?, updated_at = ?, updated_by = ? WHERE group_id = ?"
-  ).bind(localToday(), new Date().toISOString(), admin.id, admin.groupId).run();
+  ).bind(endedAt, new Date().toISOString(), admin.id, admin.groupId).run();
+  if (current.startDate) {
+    const lastAvailableWeek = Math.floor(daysBetweenDates(current.startDate, endedAt) / 7);
+    await env.DB.prepare(
+      "UPDATE challenge_cover_requests SET status = 'cancelled', updated_at = ? " +
+      "WHERE group_id = ? AND challenge_start_date = ? AND status = 'pending' AND week_index > ?"
+    ).bind(new Date().toISOString(), admin.groupId, current.startDate, lastAvailableWeek).run();
+  }
   return json({ ok: true, challenge: await readChallengeState(env.DB, admin.groupId) });
 }
 
