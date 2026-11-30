@@ -102,6 +102,48 @@ function localToday() {
   return values.year + "-" + values.month + "-" + values.day;
 }
 
+function pacificMidnightIso(dayValue) {
+  const dateParts = dayValue.split("-").map(Number);
+  const target = Date.UTC(dateParts[0], dateParts[1] - 1, dateParts[2], 0, 0, 0);
+  let guess = target;
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23"
+  });
+  for (let i = 0; i < 5; i += 1) {
+    const values = {};
+    for (const part of formatter.formatToParts(new Date(guess))) values[part.type] = part.value;
+    const observedLocalAsUtc = Date.UTC(
+      Number(values.year),
+      Number(values.month) - 1,
+      Number(values.day),
+      Number(values.hour),
+      Number(values.minute),
+      Number(values.second)
+    );
+    const adjustment = target - observedLocalAsUtc;
+    guess += adjustment;
+    if (adjustment === 0) break;
+  }
+  return new Date(guess).toISOString();
+}
+
+function pacificDayBounds(dayValue) {
+  const nextDate = new Date(dayValue + "T00:00:00.000Z");
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  const nextDay = nextDate.toISOString().slice(0, 10);
+  return {
+    start: pacificMidnightIso(dayValue),
+    end: pacificMidnightIso(nextDay)
+  };
+}
+
 async function readJson(request, maxLength) {
   const maximum = Number.isInteger(maxLength) ? maxLength : 16000;
   const contentLength = Number(request.headers.get("Content-Length") || "0");
@@ -449,6 +491,50 @@ async function ensureFlightPostsSchema(db) {
     "CREATE INDEX IF NOT EXISTS idx_flight_posts_user_created ON flight_posts(user_id, created_at DESC, id DESC)"
   ).run();
   flightPostsSchemaReady = true;
+}
+
+let photoPostLimitsSchemaReady = false;
+
+async function ensurePhotoPostLimitsSchema(db) {
+  if (photoPostLimitsSchemaReady) return;
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS photo_post_daily_limits (" +
+    "user_id TEXT NOT NULL, " +
+    "photo_day TEXT NOT NULL, " +
+    "flight_post_id TEXT NOT NULL UNIQUE, " +
+    "created_at TEXT NOT NULL, " +
+    "PRIMARY KEY (user_id, photo_day))"
+  ).run();
+
+  // Carry forward today's existing photo posts so the new limit takes effect immediately.
+  const photoDay = localToday();
+  const bounds = pacificDayBounds(photoDay);
+  await db.prepare(
+    "INSERT OR IGNORE INTO photo_post_daily_limits (user_id, photo_day, flight_post_id, created_at) " +
+    "SELECT user_id, ?, MIN(id), MIN(created_at) FROM flight_posts " +
+    "WHERE photo_base64 <> '' AND created_at >= ? AND created_at < ? GROUP BY user_id"
+  ).bind(photoDay, bounds.start, bounds.end).run();
+
+  photoPostLimitsSchemaReady = true;
+}
+
+async function cleanupExpiredFlightPhotos(db, nowValue) {
+  const now = Number.isFinite(nowValue) ? nowValue : Date.now();
+  const photoCutoff = new Date(now - 21 * 24 * 60 * 60 * 1000).toISOString();
+  const photoResult = await db.prepare(
+    "UPDATE flight_posts SET photo_base64 = '' " +
+    "WHERE post_type = 'flight' AND photo_base64 <> '' AND created_at < ?"
+  ).bind(photoCutoff).run();
+
+  const oldClaimDay = new Date(now - 45 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const claimResult = await db.prepare(
+    "DELETE FROM photo_post_daily_limits WHERE photo_day < ?"
+  ).bind(oldClaimDay).run();
+
+  return {
+    photosCleared: photoResult.meta && photoResult.meta.changes ? photoResult.meta.changes : 0,
+    oldPhotoClaimsRemoved: claimResult.meta && claimResult.meta.changes ? claimResult.meta.changes : 0
+  };
 }
 
 let adminSchemaReady = false;
@@ -1382,6 +1468,7 @@ async function handleAdminDeletePost(env, admin, postId) {
       ).bind(ownFlight ? "cancelled" : "pending", new Date().toISOString(), requestRow.id));
     }
   }
+  // Keep the daily claim: deleting a post does not let someone publish another photo that same day.
   statements.push(env.DB.prepare("DELETE FROM flight_posts WHERE id = ? AND group_id = ?").bind(postId, admin.groupId));
   const results = await env.DB.batch(statements);
   const deleteResult = results[results.length - 1];
@@ -1473,11 +1560,28 @@ async function handleCreateFunPost(body, env, user) {
 
   const id = randomId();
   const createdAt = new Date().toISOString();
-  await env.DB.prepare(
-    "INSERT INTO flight_posts " +
-    "(id, user_id, group_id, flight_date, spot, other_spot, planes_json, description, photo_mime, photo_base64, post_type, created_at) " +
-    "VALUES (?, ?, ?, ?, 'other', '', '[]', ?, 'image/jpeg', ?, 'fun', ?)"
-  ).bind(id, user.id, user.groupId, localToday(), description, photoBase64, createdAt).run();
+  const statements = [
+    env.DB.prepare(
+      "INSERT INTO flight_posts " +
+      "(id, user_id, group_id, flight_date, spot, other_spot, planes_json, description, photo_mime, photo_base64, post_type, created_at) " +
+      "VALUES (?, ?, ?, ?, 'other', '', '[]', ?, 'image/jpeg', ?, 'fun', ?)"
+    ).bind(id, user.id, user.groupId, localToday(), description, photoBase64, createdAt)
+  ];
+  if (photoBase64) {
+    statements.push(env.DB.prepare(
+      "INSERT INTO photo_post_daily_limits (user_id, photo_day, flight_post_id, created_at) VALUES (?, ?, ?, ?)"
+    ).bind(user.id, localToday(), id, createdAt));
+  }
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    const message = error && error.message ? error.message.toLowerCase() : "";
+    if (photoBase64 && message.includes("photo_post_daily_limits") &&
+        (message.includes("unique") || message.includes("constraint"))) {
+      return errorResponse("You can share only one photo post per day. This includes photos in flight logs and group posts.", 409);
+    }
+    throw error;
+  }
 
   return json({ ok: true, id: id, postType: "fun", createdAt: createdAt }, 201);
 }
@@ -1527,10 +1631,13 @@ async function handleCreatePost(request, env, user) {
   }
   if (!cleanPlanes.length) return errorResponse("Add at least one plane.");
   if (description.length > 1000) return errorResponse("Description must be 1,000 characters or fewer.");
-  if (photoMime !== "image/jpeg") return errorResponse("Please upload a photo. Images are converted to JPEG before upload.");
-  if (photoBase64.length < 100 || photoBase64.length > 440000 ||
-      !/^[A-Za-z0-9+/]+={0,2}$/.test(photoBase64)) {
-    return errorResponse("Please upload a smaller, valid photo (maximum 320 KB after compression).");
+  const hasPhoto = photoBase64.length > 0;
+  if (hasPhoto && (photoMime !== "image/jpeg" || photoBase64.length < 100 ||
+      photoBase64.length > 440000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(photoBase64))) {
+    return errorResponse("Please upload a smaller, valid JPEG photo (maximum 320 KB after compression).");
+  }
+  if (!hasPhoto && photoMime && photoMime !== "image/jpeg") {
+    return errorResponse("Please use a JPEG photo.");
   }
 
   const hangarResult = await env.DB.prepare(
@@ -1617,7 +1724,7 @@ async function handleCreatePost(request, env, user) {
       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(
       id, user.id, user.groupId, flightDate, spot, otherSpot,
-      JSON.stringify(cleanPlanes), description, photoMime, photoBase64, createdAt
+      JSON.stringify(cleanPlanes), description, "image/jpeg", photoBase64, createdAt
     )
   ];
 
@@ -1651,11 +1758,21 @@ async function handleCreatePost(request, env, user) {
     }
   }
 
+  if (hasPhoto) {
+    statements.push(env.DB.prepare(
+      "INSERT INTO photo_post_daily_limits (user_id, photo_day, flight_post_id, created_at) VALUES (?, ?, ?, ?)"
+    ).bind(user.id, localToday(), id, createdAt));
+  }
+
   let writeResults;
   try {
     writeResults = await env.DB.batch(statements);
   } catch (error) {
     const message = error && error.message ? error.message.toLowerCase() : "";
+    if (hasPhoto && message.includes("photo_post_daily_limits") &&
+        (message.includes("unique") || message.includes("constraint"))) {
+      return errorResponse("You can share only one photo post per day. This includes photos in flight logs and group posts.", 409);
+    }
     if (message.includes("cover_limit_reached")) {
       return errorResponse("That participant has already used all three cover credits for this challenge.", 409);
     }
@@ -1749,6 +1866,7 @@ async function routeApi(request, env) {
 
   // Provision journal, profile, and group tables before resolving any account session.
   await ensureFlightPostsSchema(env.DB);
+  await ensurePhotoPostLimitsSchema(env.DB);
   await ensureAdminSchema(env.DB);
   await ensureProfileHangarSchema(env.DB);
   await ensureGroupSchema(env.DB);
@@ -1757,7 +1875,7 @@ async function routeApi(request, env) {
   if (method === "GET" && path === "/api/health") {
     try {
       await env.DB.prepare("SELECT 1 AS ok").first();
-      const requiredTables = ["users", "sessions", "flights", "rate_limits", "flight_posts", "user_moderation", "challenge_settings", "user_profiles", "hangar_planes", "groups", "group_members", "group_bans", "group_challenge_settings", "group_flying_spots", "challenge_week_credits", "challenge_cover_requests", "app_migrations"];
+      const requiredTables = ["users", "sessions", "flights", "rate_limits", "flight_posts", "photo_post_daily_limits", "user_moderation", "challenge_settings", "user_profiles", "hangar_planes", "groups", "group_members", "group_bans", "group_challenge_settings", "group_flying_spots", "challenge_week_credits", "challenge_cover_requests", "app_migrations"];
       const tableRows = await env.DB.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table'"
       ).all();
@@ -2017,5 +2135,18 @@ export default {
       if (error && error.message === "Please send valid JSON.") return errorResponse(error.message, 400);
       return errorResponse("Something went wrong. Please try again.", 500);
     }
+  },
+  async scheduled(_controller, env, ctx) {
+    ctx.waitUntil((async function () {
+      try {
+        if (!env.DB) throw new Error("The D1 database binding is unavailable.");
+        await ensureFlightPostsSchema(env.DB);
+        await ensurePhotoPostLimitsSchema(env.DB);
+        const result = await cleanupExpiredFlightPhotos(env.DB);
+        console.log("Scheduled photo cleanup complete:", result);
+      } catch (error) {
+        console.error("Scheduled photo cleanup failed:", error && error.message ? error.message : "unknown error");
+      }
+    })());
   }
 };
