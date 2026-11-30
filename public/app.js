@@ -391,7 +391,7 @@ function renderAdminOverview(data) {
     detail = ended
       ? "The challenge ended " + ended + ". Completed and missed weeks remain available below."
       : "All 52 weeks of the challenge have finished. Final progress is shown below.";
-    if (progress.weeksNotRun) detail += " " + progress.weeksNotRun + " scheduled week(s) did not take place.";
+    if (progress.weeksNotRun) detail += " " + progress.weeksNotRun + " future week(s) were not run and are not counted as missed.";
   }
   $("#admin-challenge-status").textContent = labels[challenge.status] || "Not started";
   $("#admin-challenge-status").dataset.status = challenge.status || "not_started";
@@ -585,7 +585,7 @@ function renderChallengeProgress(data) {
   else if (challenge.status === "ended") {
     detail = "The challenge ended " +
       formatDate(challenge.endedAt || challenge.endDate) + ". Final weekly totals are shown below.";
-    if (progress.weeksNotRun) detail += " " + progress.weeksNotRun + " scheduled week(s) did not take place.";
+    if (progress.weeksNotRun) detail += " " + progress.weeksNotRun + " future week(s) were not run and are not counted as missed.";
   }
   $("#challenge-progress-detail").textContent = detail;
 
