@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#101923">
   <meta name="description" content="Share completed RC airplane flights with your flying group.">
   <title>Flyers</title>
-  <link rel="stylesheet" href="/styles.css?v=hangar-picker-fix-20261120">
-  <script src="/app.js?v=hangar-picker-fix-20261120" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=group-flying-spots-20261130">
+  <script src="/app.js?v=group-flying-spots-20261130" defer></script>
 </head>
 <body>
   <div class="site-shell">
@@ -224,13 +224,10 @@
             <label class="field">
               <span>Flying spot <b class="required-mark">*</b></span>
               <select id="flying-spot" name="spot" required>
-                <option value="">Choose a flying spot</option>
-                <option value="chill_guy">Chill Guy</option>
-                <option value="unc_road">Unc Road</option>
-                <option value="sports_park">Sports Park</option>
-                <option value="shore_cliffs">Shore Cliffs</option>
+                <option value="">Loading group flying spots…</option>
                 <option value="other">Other</option>
               </select>
+              <small id="flying-spot-message" class="field-hint" role="status" aria-live="polite"></small>
             </label>
 
             <label id="other-spot-field" class="field" hidden>
@@ -506,6 +503,32 @@
             </div>
             <span class="admin-badge">Administrator</span>
           </div>
+
+          <section class="panel admin-panel flying-spots-admin-panel">
+            <div class="admin-panel-heading">
+              <div>
+                <p class="eyebrow">GROUP SETTINGS</p>
+                <h3>Flying spots</h3>
+                <p class="muted">Set the locations everyone in this group can choose when logging a flight. “Other” is always available.</p>
+              </div>
+              <span class="admin-count" id="admin-flying-spot-count">0</span>
+            </div>
+            <div class="admin-spot-entry-row">
+              <label class="field">
+                <span>Add a flying spot</span>
+                <input id="admin-flying-spot-input" type="text" maxlength="50" placeholder="e.g. North Field">
+              </label>
+              <button id="admin-add-flying-spot-button" class="button button-quiet" type="button">＋ Add spot</button>
+            </div>
+            <div id="admin-flying-spots-list" class="admin-spot-list" aria-live="polite">
+              <p class="muted">Loading group flying spots…</p>
+            </div>
+            <div class="admin-spot-save-row">
+              <small>Up to 20 spots · Names must be 2–50 characters.</small>
+              <button id="admin-save-flying-spots-button" class="button button-primary" type="button">Save flying spots</button>
+            </div>
+            <p id="admin-flying-spots-message" class="form-message" role="status" aria-live="polite"></p>
+          </section>
 
           <section class="panel admin-panel challenge-admin-panel">
             <div class="admin-panel-heading">
