@@ -7,7 +7,7 @@
   <meta name="description" content="Share completed RC airplane flights with your flying group.">
   <title>Flyers</title>
   <link rel="stylesheet" href="/styles.css?v=challenge-requests-20261130">
-  <script src="/app.js?v=challenge-requests-20261130" defer></script>
+  <script src="/app.js?v=optional-photos-20261130" defer></script>
 </head>
 <body>
   <div class="site-shell">
@@ -264,14 +264,14 @@
             <p id="cover-request-context" class="challenge-cover-context" hidden></p>
 
             <div class="field photo-field">
-              <span>Upload photo <b class="required-mark">*</b></span>
+              <span>Flight photo <small class="optional-label">Optional</small></span>
               <label for="post-photo" class="photo-drop" id="photo-drop">
                 <span class="photo-icon">↑</span>
                 <strong id="photo-prompt">Choose a photo from your camera roll</strong>
-                <small>Photo required · Select from Photos, Gallery, or your files · up to 25 MB before compression</small>
+                <small>Optional · Select from Photos, Gallery, or your files · up to 25 MB before compression</small>
                 <span class="button button-quiet photo-choose-button">Choose photo</span>
               </label>
-              <input id="post-photo" type="file" accept="image/*" required hidden>
+              <input id="post-photo" type="file" accept="image/*" hidden>
               <div id="photo-preview-wrap" class="photo-preview-wrap" hidden>
                 <img id="photo-preview" alt="Preview of the selected RC plane photo">
                 <div class="photo-preview-caption">
@@ -279,7 +279,7 @@
                   <button id="remove-photo-button" class="text-button" type="button">Remove photo</button>
                 </div>
               </div>
-              <small class="field-hint">The app resizes the photo before upload. Avoid including other people's faces or private information.</small>
+              <small class="field-hint">Photos are optional. Each person can share one photo post per day across flight logs and group posts. Flight-log photos are cleared after 3 weeks; written flight details stay.</small>
               <p id="photo-message" class="form-message" role="status" aria-live="polite"></p>
             </div>
 
@@ -324,7 +324,7 @@
                   <button id="fun-post-photo-remove-button" class="text-button" type="button">Remove photo</button>
                 </div>
               </div>
-              <small class="field-hint">Add text, a photo, or both. Avoid sharing other people's faces or private information.</small>
+              <small class="field-hint">One photo post per person per day across flight logs and group posts. Flight-log photos are cleared after 3 weeks; written flight details stay.</small>
               <p id="fun-post-photo-message" class="form-message" role="status" aria-live="polite"></p>
             </div>
             <div class="post-form-footer">
