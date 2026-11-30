@@ -31,6 +31,7 @@ function renderDashboardGreeting(username) {
 }
 let selectedPlanes = [];
 let flightHangarPlanes = [];
+let adminFlyingSpots = [];
 let flightPlanesLoadToken = 0;
 let flightPlaneLoadTimer = null;
 let selectedPhotoBase64 = "";
@@ -210,6 +211,9 @@ function spotLabel(post) {
     shore_cliffs: "Shore Cliffs",
     other: post.otherSpot || "Other spot"
   };
+  if (typeof post.spot === "string" && post.spot.indexOf("custom:") === 0) {
+    return post.spot.slice(7);
+  }
   return labels[post.spot] || "Flying spot";
 }
 
@@ -350,7 +354,20 @@ async function loadMyLogs() {
 }
 
 
+function renderAdminFlyingSpots(spots) {
+  adminFlyingSpots = Array.isArray(spots) ? spots.slice(0, 20) : [];
+  $("#admin-flying-spot-count").textContent = String(adminFlyingSpots.length);
+  $("#admin-flying-spots-list").innerHTML = adminFlyingSpots.length
+    ? adminFlyingSpots.map(function (name, index) {
+        return '<span class="admin-spot-chip">' + escapeHtml(name) +
+          '<button type="button" data-remove-flying-spot="' + index +
+          '" aria-label="Remove ' + escapeHtml(name) + '">×</button></span>';
+      }).join("")
+    : '<p class="muted">No group flying spots yet. Add the places your group uses above.</p>';
+}
+
 function renderAdminOverview(data) {
+  renderAdminFlyingSpots(data.flyingSpots || []);
   const challenge = data.challenge || { status: "not_started" };
   const labels = {
     not_started: "Not started",
@@ -808,6 +825,7 @@ function switchView(view) {
     showMessage($("#post-message"), "", false);
     showMessage($("#photo-message"), "", false);
     loadFlightPlaneOptions();
+    loadFlightSpotOptions();
   }
   if (isFunPost) {
     showMessage($("#fun-post-message"), "", false);
@@ -906,6 +924,44 @@ async function loadFlightPlaneOptions() {
       flightPlaneLoadTimer = null;
     }
     showFlightPlaneLoadError(error.message || "Please try loading your Hangar again.");
+  }
+}
+
+async function loadFlightSpotOptions() {
+  const select = $("#flying-spot");
+  const message = $("#flying-spot-message");
+  const selectedBeforeReload = select.value;
+  select.innerHTML = '<option value="">Choose a flying spot</option>';
+  showMessage(message, "", false);
+
+  try {
+    const result = await api("/api/group/flying-spots");
+    const spots = Array.isArray(result.spots) ? result.spots : [];
+    spots.forEach(function (name) {
+      const option = document.createElement("option");
+      option.value = "custom:" + name;
+      option.textContent = name;
+      select.appendChild(option);
+    });
+    const otherOption = document.createElement("option");
+    otherOption.value = "other";
+    otherOption.textContent = "Other";
+    select.appendChild(otherOption);
+
+    if (selectedBeforeReload && Array.from(select.options).some(function (option) {
+      return option.value === selectedBeforeReload;
+    })) {
+      select.value = selectedBeforeReload;
+    }
+    if (!spots.length) {
+      showMessage(message, "Your group hasn't added any flying spots yet. You can still choose Other.", false);
+    }
+  } catch (error) {
+    const otherOption = document.createElement("option");
+    otherOption.value = "other";
+    otherOption.textContent = "Other";
+    select.appendChild(otherOption);
+    showMessage(message, "Group spots couldn't be loaded. You can still choose Other. " + error.message, false);
   }
 }
 
@@ -1188,6 +1244,70 @@ $("#logout-button").addEventListener("click", async function () {
 
 
 $("#admin-tab").addEventListener("click", function () { switchView("admin"); });
+
+$("#admin-add-flying-spot-button").addEventListener("click", function () {
+  const input = $("#admin-flying-spot-input");
+  const name = input.value.trim();
+  if (name.length < 2 || name.length > 50) {
+    showMessage($("#admin-flying-spots-message"), "Flying spot names must be 2–50 characters.", false);
+    input.focus();
+    return;
+  }
+  if (name.toLowerCase() === "other") {
+    showMessage($("#admin-flying-spots-message"), "“Other” is already included automatically.", false);
+    input.focus();
+    return;
+  }
+  if (adminFlyingSpots.length >= 20) {
+    showMessage($("#admin-flying-spots-message"), "A group can have up to 20 custom flying spots.", false);
+    return;
+  }
+  if (adminFlyingSpots.some(function (spot) { return spot.toLowerCase() === name.toLowerCase(); })) {
+    showMessage($("#admin-flying-spots-message"), "That flying spot is already in the list.", false);
+    input.focus();
+    return;
+  }
+  adminFlyingSpots.push(name);
+  input.value = "";
+  renderAdminFlyingSpots(adminFlyingSpots);
+  showMessage($("#admin-flying-spots-message"), "Spot added to the list. Save to apply it to the group.", true);
+});
+
+$("#admin-flying-spot-input").addEventListener("keydown", function (event) {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    $("#admin-add-flying-spot-button").click();
+  }
+});
+
+$("#admin-flying-spots-list").addEventListener("click", function (event) {
+  const button = event.target.closest("[data-remove-flying-spot]");
+  if (!button) return;
+  const index = Number(button.getAttribute("data-remove-flying-spot"));
+  if (!Number.isInteger(index) || index < 0 || index >= adminFlyingSpots.length) return;
+  adminFlyingSpots.splice(index, 1);
+  renderAdminFlyingSpots(adminFlyingSpots);
+  showMessage($("#admin-flying-spots-message"), "Spot removed from the list. Save to apply the change.", false);
+});
+
+$("#admin-save-flying-spots-button").addEventListener("click", async function () {
+  const button = $("#admin-save-flying-spots-button");
+  setBusy(button, true, "Saving…");
+  showMessage($("#admin-flying-spots-message"), "", false);
+  try {
+    const result = await api("/api/admin/flying-spots", {
+      method: "POST",
+      body: { spots: adminFlyingSpots.slice() }
+    });
+    renderAdminFlyingSpots(result.spots || []);
+    showMessage($("#admin-flying-spots-message"), "Flying spots saved for this group.", true);
+    toast("Group flying spots updated.");
+  } catch (error) {
+    showMessage($("#admin-flying-spots-message"), error.message, false);
+  } finally {
+    setBusy(button, false);
+  }
+});
 
 $("#admin-start-challenge-button").addEventListener("click", async function () {
   const startDate = $("#admin-challenge-start-date").value;
