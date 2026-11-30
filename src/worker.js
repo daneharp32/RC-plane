@@ -1349,6 +1349,26 @@ async function handleAdminDeletePost(env, admin, postId) {
         statements.push(env.DB.prepare("DELETE FROM challenge_week_credits WHERE id = ?").bind(credit.id));
       }
     }
+
+    const fulfilledRequests = await env.DB.prepare(
+      "SELECT id, requester_user_id, challenge_start_date, week_index FROM challenge_cover_requests " +
+      "WHERE fulfilled_post_id = ? AND status = 'fulfilled'"
+    ).bind(postId).all();
+    for (const requestRow of fulfilledRequests.results || []) {
+      const weekStart = new Date(requestRow.challenge_start_date + "T00:00:00.000Z");
+      weekStart.setUTCDate(weekStart.getUTCDate() + Number(requestRow.week_index) * 7);
+      const weekEnd = new Date(weekStart.getTime());
+      weekEnd.setUTCDate(weekEnd.getUTCDate() + 7);
+      const startDate = weekStart.toISOString().slice(0, 10);
+      const endDate = weekEnd.toISOString().slice(0, 10);
+      const ownFlight = await env.DB.prepare(
+        "SELECT id FROM flight_posts WHERE group_id = ? AND user_id = ? AND post_type = 'flight' " +
+        "AND id <> ? AND flight_date >= ? AND flight_date < ? ORDER BY flight_date, created_at LIMIT 1"
+      ).bind(admin.groupId, requestRow.requester_user_id, postId, startDate, endDate).first();
+      statements.push(env.DB.prepare(
+        "UPDATE challenge_cover_requests SET status = ?, fulfilled_post_id = NULL, updated_at = ? WHERE id = ?"
+      ).bind(ownFlight ? "cancelled" : "pending", new Date().toISOString(), requestRow.id));
+    }
   }
   statements.push(env.DB.prepare("DELETE FROM flight_posts WHERE id = ? AND group_id = ?").bind(postId, admin.groupId));
   const results = await env.DB.batch(statements);
