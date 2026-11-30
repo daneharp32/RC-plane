@@ -1263,3 +1263,33 @@ html[data-theme="dark"] .challenge-cover-context { border-color: #3b5b6f; backgr
   .challenge-request-actions { justify-content: flex-start; }
   .challenge-request-actions .button { flex: 1 1 145px; }
 }
+
+/* Admin dashboard categories */
+.admin-view { display: grid; gap: 27px; padding-bottom: 24px; }
+.admin-category { min-width: 0; }
+.admin-category-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 0 0 14px;
+  padding: 0 2px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.admin-category-heading .eyebrow { margin: 0 0 5px; }
+.admin-category-heading h3 {
+  margin: 0;
+  color: var(--navy);
+  font-size: 18px;
+  letter-spacing: -.035em;
+}
+.admin-category-heading .muted { margin: 5px 0 0; }
+.admin-category .admin-management-grid { align-items: stretch; }
+.admin-category .admin-panel { height: 100%; }
+html[data-theme="dark"] .admin-category-heading { border-bottom-color: #344653; }
+html[data-theme="dark"] .admin-category-heading h3 { color: #e4edf3; }
+
+@media (max-width: 720px) {
+  .admin-view { gap: 23px; }
+  .admin-category-heading { margin-bottom: 11px; }
+}
