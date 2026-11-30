@@ -650,6 +650,10 @@ async function ensureChallengeCreditsSchema(db) {
     "CREATE INDEX IF NOT EXISTS idx_challenge_cover_requests_outgoing " +
     "ON challenge_cover_requests(group_id, challenge_start_date, requester_user_id, created_at)"
   ).run();
+  await db.prepare(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_challenge_one_pending_request_per_week " +
+    "ON challenge_cover_requests(group_id, challenge_start_date, requester_user_id, week_index) WHERE status = 'pending'"
+  ).run();
 
   const migration = await db.prepare(
     "SELECT name FROM app_migrations WHERE name = 'weekly_challenge_52_weeks_v1'"
@@ -1201,11 +1205,19 @@ async function handleCreateChallengeCoverRequest(request, env, user) {
 
   const id = randomId();
   const now = new Date().toISOString();
-  await env.DB.prepare(
-    "INSERT INTO challenge_cover_requests " +
-    "(id, group_id, challenge_start_date, week_index, requester_user_id, requested_user_id, status, created_at, updated_at) " +
-    "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)"
-  ).bind(id, user.groupId, challenge.startDate, weekIndex, user.id, targetUserId, now, now).run();
+  try {
+    await env.DB.prepare(
+      "INSERT INTO challenge_cover_requests " +
+      "(id, group_id, challenge_start_date, week_index, requester_user_id, requested_user_id, status, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)"
+    ).bind(id, user.groupId, challenge.startDate, weekIndex, user.id, targetUserId, now, now).run();
+  } catch (error) {
+    const message = error && error.message ? error.message.toLowerCase() : "";
+    if (message.includes("unique") || message.includes("constraint")) {
+      return errorResponse("You already have a pending cover request for that week.", 409);
+    }
+    throw error;
+  }
 
   return json({
     ok: true,
@@ -1607,6 +1619,10 @@ async function handleCreatePost(request, env, user) {
       "(id, group_id, challenge_start_date, week_index, user_id, flight_post_id, credited_by_user_id, credit_type, created_at) " +
       "VALUES (?, ?, ?, ?, ?, ?, ?, 'self', ?)"
     ).bind(randomId(), user.groupId, challengeStartDate, challengeWeekIndex, user.id, id, user.id, createdAt));
+    statements.push(env.DB.prepare(
+      "UPDATE challenge_cover_requests SET status = 'cancelled', updated_at = ? " +
+      "WHERE group_id = ? AND challenge_start_date = ? AND requester_user_id = ? AND week_index = ? AND status = 'pending'"
+    ).bind(createdAt, user.groupId, challengeStartDate, user.id, challengeWeekIndex));
     if (coverForUserId) {
       statements.push(env.DB.prepare(
         "INSERT INTO challenge_week_credits " +
@@ -1619,6 +1635,11 @@ async function handleCreatePost(request, env, user) {
           "WHERE id = ? AND status = 'pending'"
         ).bind(id, createdAt, coverRequestId));
       }
+      statements.push(env.DB.prepare(
+        "UPDATE challenge_cover_requests SET status = 'cancelled', updated_at = ? " +
+        "WHERE group_id = ? AND challenge_start_date = ? AND requester_user_id = ? AND week_index = ? " +
+        "AND status = 'pending' AND id <> ?"
+      ).bind(createdAt, user.groupId, challengeStartDate, coverForUserId, challengeWeekIndex, coverRequestId));
     }
   }
 
