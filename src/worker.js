@@ -530,6 +530,12 @@ async function ensureGroupSchema(db) {
     "start_date TEXT, end_date TEXT, ended_at TEXT, updated_at TEXT NOT NULL, updated_by TEXT REFERENCES users(id))"
   ).run();
   await db.prepare(
+    "CREATE TABLE IF NOT EXISTS group_flying_spots (" +
+    "group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE, " +
+    "spots_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL, " +
+    "updated_by TEXT REFERENCES users(id))"
+  ).run();
+  await db.prepare(
     "CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
   ).run();
 
@@ -981,8 +987,56 @@ async function handleChallengeStatus(env, user) {
   return json({ challenge: await readChallengeState(env.DB, user.groupId) });
 }
 
+async function readGroupFlyingSpots(db, groupId) {
+  const row = await db.prepare(
+    "SELECT spots_json FROM group_flying_spots WHERE group_id = ?"
+  ).bind(groupId).first();
+  if (!row || !row.spots_json) return [];
+  try {
+    const parsed = JSON.parse(row.spots_json);
+    return Array.isArray(parsed) ? parsed.filter(function (name) {
+      return typeof name === "string";
+    }).slice(0, 20) : [];
+  } catch (_error) {
+    return [];
+  }
+}
+
+async function handleGetGroupFlyingSpots(env, user) {
+  return json({ spots: await readGroupFlyingSpots(env.DB, user.groupId) });
+}
+
+async function handleUpdateGroupFlyingSpots(request, env, admin) {
+  const body = await readJson(request, 8000);
+  if (!Array.isArray(body.spots)) return errorResponse("Send the group flying spots as a list.");
+  if (body.spots.length > 20) return errorResponse("A group can have up to 20 custom flying spots.");
+
+  const cleanSpots = [];
+  for (const value of body.spots) {
+    if (typeof value !== "string") return errorResponse("Flying spot names must be text.");
+    const name = value.trim();
+    if (name.length < 2 || name.length > 50) {
+      return errorResponse("Flying spot names must be 2–50 characters.");
+    }
+    if (name.toLowerCase() === "other") {
+      return errorResponse("“Other” is included automatically and cannot be added as a custom spot.");
+    }
+    if (!cleanSpots.some(function (existing) { return existing.toLowerCase() === name.toLowerCase(); })) {
+      cleanSpots.push(name);
+    }
+  }
+
+  await env.DB.prepare(
+    "INSERT INTO group_flying_spots (group_id, spots_json, updated_at, updated_by) VALUES (?, ?, ?, ?) " +
+    "ON CONFLICT(group_id) DO UPDATE SET spots_json = excluded.spots_json, " +
+    "updated_at = excluded.updated_at, updated_by = excluded.updated_by"
+  ).bind(admin.groupId, JSON.stringify(cleanSpots), new Date().toISOString(), admin.id).run();
+
+  return json({ ok: true, spots: cleanSpots });
+}
+
 async function handleAdminOverview(env, admin) {
-  const [challenge, posts, users] = await Promise.all([
+  const [challenge, posts, users, flyingSpots] = await Promise.all([
     readChallengeState(env.DB, admin.groupId),
     env.DB.prepare(
       "SELECT p.id, p.flight_date, p.spot, p.other_spot AS otherSpot, p.description, p.post_type AS postType, p.created_at, u.username " +
@@ -994,10 +1048,12 @@ async function handleAdminOverview(env, admin) {
       "(SELECT COUNT(*) FROM flight_posts p WHERE p.user_id = u.id AND p.group_id = ?) AS post_count " +
       "FROM group_members gm JOIN users u ON u.id = gm.user_id " +
       "WHERE gm.group_id = ? ORDER BY CASE gm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.created_at ASC"
-    ).bind(admin.groupId, admin.groupId).all()
+    ).bind(admin.groupId, admin.groupId).all(),
+    readGroupFlyingSpots(env.DB, admin.groupId)
   ]);
   return json({
     challenge: challenge,
+    flyingSpots: flyingSpots,
     posts: posts.results || [],
     users: (users.results || []).map(function (row) {
       return {
@@ -1115,14 +1171,26 @@ async function handleCreatePost(request, env, user) {
   const photoMime = typeof body.photoMime === "string" ? body.photoMime : "";
   const photoBase64 = typeof body.photoBase64 === "string" ? body.photoBase64 : "";
 
-  const allowedSpots = ["chill_guy", "unc_road", "sports_park", "shore_cliffs", "other"];
   if (!isValidDate(flightDate)) return errorResponse("Please choose a valid flight date.");
   if (flightDate > localToday()) return errorResponse("A flight date cannot be in the future.");
-  if (!allowedSpots.includes(spot)) return errorResponse("Please choose a flying spot.");
-  if (spot === "other" && (otherSpot.length < 2 || otherSpot.length > 120)) {
-    return errorResponse("Please describe the flying spot in 2–120 characters.");
+  if (spot === "other") {
+    if (otherSpot.length < 2 || otherSpot.length > 120) {
+      return errorResponse("Please describe the flying spot in 2–120 characters.");
+    }
+  } else {
+    if (otherSpot) return errorResponse("Unexpected custom flying spot.");
+    if (spot.indexOf("custom:") !== 0) return errorResponse("Please choose a flying spot configured for your group.");
+    const selectedSpotName = spot.slice(7).trim();
+    if (selectedSpotName.length < 2 || selectedSpotName.length > 50) {
+      return errorResponse("Please choose a valid group flying spot.");
+    }
+    const groupSpots = await readGroupFlyingSpots(env.DB, user.groupId);
+    if (!groupSpots.some(function (name) {
+      return name.toLowerCase() === selectedSpotName.toLowerCase();
+    })) {
+      return errorResponse("That flying spot is no longer configured for this group. Refresh the form and choose another.");
+    }
   }
-  if (spot !== "other" && otherSpot) return errorResponse("Unexpected custom flying spot.");
   if (!planes.length || planes.length > 8) return errorResponse("Add at least one plane (up to eight).");
 
   const cleanPlanes = [];
@@ -1251,7 +1319,7 @@ async function routeApi(request, env) {
   if (method === "GET" && path === "/api/health") {
     try {
       await env.DB.prepare("SELECT 1 AS ok").first();
-      const requiredTables = ["users", "sessions", "flights", "rate_limits", "flight_posts", "user_moderation", "challenge_settings", "user_profiles", "hangar_planes", "groups", "group_members", "group_bans", "group_challenge_settings", "app_migrations"];
+      const requiredTables = ["users", "sessions", "flights", "rate_limits", "flight_posts", "user_moderation", "challenge_settings", "user_profiles", "hangar_planes", "groups", "group_members", "group_bans", "group_challenge_settings", "group_flying_spots", "app_migrations"];
       const tableRows = await env.DB.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table'"
       ).all();
@@ -1301,6 +1369,12 @@ async function routeApi(request, env) {
     const auth = await requireUser(request, env.DB);
     if (auth.response) return auth.response;
     return handleGetGroup(env, auth.user);
+  }
+
+  if (method === "GET" && path === "/api/group/flying-spots") {
+    const auth = await requireGroup(request, env.DB);
+    if (auth.response) return auth.response;
+    return handleGetGroupFlyingSpots(env, auth.user);
   }
 
   if (method === "POST" && path === "/api/groups/create") {
@@ -1410,6 +1484,12 @@ async function routeApi(request, env) {
     const auth = await requireAdmin(request, env);
     if (auth.response) return auth.response;
     return handleAdminOverview(env, auth.user);
+  }
+
+  if (method === "POST" && path === "/api/admin/flying-spots") {
+    const auth = await requireAdmin(request, env);
+    if (auth.response) return auth.response;
+    return handleUpdateGroupFlyingSpots(request, env, auth.user);
   }
 
   if (method === "POST" && path === "/api/admin/challenge/start") {
