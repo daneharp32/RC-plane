@@ -32,6 +32,7 @@ function renderDashboardGreeting(username) {
 let selectedPlanes = [];
 let flightHangarPlanes = [];
 let adminFlyingSpots = [];
+let challengeData = null;
 let flightPlanesLoadToken = 0;
 let flightPlaneLoadTimer = null;
 let selectedPhotoBase64 = "";
@@ -147,6 +148,7 @@ function showSignedOut() {
   stopFeedPolling();
   currentUser = null;
   currentGroup = null;
+  challengeData = null;
   activeHangarUserId = null;
   activeHangarUsername = "";
   activeHangarIsMine = true;
@@ -262,7 +264,9 @@ function renderPost(post) {
       '" alt="RC plane at ' + escapeHtml(spotLabel(post)) + '" loading="lazy"></div>' +
     '<div class="post-body">' +
       '<div class="post-meta"><span class="post-chip flight-kind">✈ FLIGHT LOG</span><span class="post-chip spot">⌖ ' + escapeHtml(spotLabel(post)) +
-      '</span><span class="post-chip">✈ ' + planes.length + (planes.length === 1 ? " plane" : " planes") + "</span></div>" +
+      '</span><span class="post-chip">✈ ' + planes.length + (planes.length === 1 ? " plane" : " planes") + "</span>" +
+      (post.alsoForUsername ? '<span class="post-chip cover-credit">✦ Also counted for ' + escapeHtml(post.alsoForUsername) + '</span>' : '') +
+      '</div>' +
       '<p class="post-plane-label">Aircraft flown</p><div class="post-planes">' +
         planes.map(function (plane) { return '<span class="post-plane">' + escapeHtml(plane) + "</span>"; }).join("") +
       "</div>" + description +
@@ -375,16 +379,19 @@ function renderAdminOverview(data) {
   };
   const start = challenge.startDate ? formatDate(challenge.startDate) : "";
   const end = challenge.endDate ? formatDate(challenge.endDate) : "";
-  let detail = "The challenge has not started. Choose a date to open the optional 360-day journal window.";
+  const progress = data.progress || {};
+  let detail = "The challenge has not started. Choose a start date to open 52 weekly periods, each seven days long.";
   if (challenge.status === "scheduled") {
-    detail = "The window is scheduled from " + start + " through " + end + ". You can end it early if plans change.";
+    detail = "The 52-week challenge starts " + start + " and runs through " + end + ". Each week is a seven-day period.";
   } else if (challenge.status === "active") {
-    detail = "The window runs from " + start + " through " + end + ". It is an optional journal period, not a requirement to fly.";
+    detail = "Week " + (progress.currentWeek || 1) + " of 52 · Started " + start + " · Ends " + end +
+      ". Log one safe flight during each seven-day week. A flight may also cover one other member.";
   } else if (challenge.status === "ended") {
     const ended = challenge.endedAt ? formatDate(challenge.endedAt) : end;
     detail = ended
-      ? "The previous window ended on " + ended + ". You can start a new 360-day window."
-      : "The previous challenge window has ended. You can start a new one.";
+      ? "The challenge ended " + ended + ". Completed and missed weeks remain available below."
+      : "All 52 weeks of the challenge have finished. Final progress is shown below.";
+    if (progress.weeksNotRun) detail += " " + progress.weeksNotRun + " scheduled week(s) did not take place.";
   }
   $("#admin-challenge-status").textContent = labels[challenge.status] || "Not started";
   $("#admin-challenge-status").dataset.status = challenge.status || "not_started";
@@ -395,7 +402,7 @@ function renderAdminOverview(data) {
   const underway = challenge.status === "active" || challenge.status === "scheduled";
   $("#admin-start-challenge-button").hidden = underway;
   $("#admin-start-challenge-button").textContent =
-    challenge.status === "ended" ? "Restart 360-day window" : "Start 360-day window";
+    challenge.status === "ended" ? "Restart 52-week challenge" : "Start 52-week challenge";
   $("#admin-end-challenge-button").hidden = !underway;
 
   const posts = Array.isArray(data.posts) ? data.posts : [];
@@ -546,6 +553,106 @@ function renderGroupPanel(group) {
   }).join("");
 }
 
+function challengeWeekIndexForDate(challenge, dateValue) {
+  if (!challenge || !challenge.startDate || !dateValue) return -1;
+  const start = Date.parse(challenge.startDate + "T00:00:00.000Z");
+  const date = Date.parse(dateValue + "T00:00:00.000Z");
+  if (!Number.isFinite(start) || !Number.isFinite(date) || date < start) return -1;
+  const index = Math.floor((date - start) / 86400000 / 7);
+  return index >= 0 && index < 52 ? index : -1;
+}
+
+function renderChallengeProgress(data) {
+  const challenge = data.challenge || { status: "not_started" };
+  const progress = data.progress || {};
+  const labels = { not_started: "Not started", scheduled: "Scheduled", active: "Active", ended: "Ended" };
+  const status = $("#challenge-progress-status");
+  status.textContent = labels[challenge.status] || "Not started";
+  status.dataset.status = challenge.status || "not_started";
+
+  const current = challenge.status === "active"
+    ? "Week " + (progress.currentWeek || 1) + " / 52"
+    : (challenge.status === "scheduled" ? "Starts soon" : (challenge.status === "ended" ? "Finished" : "—"));
+  $("#challenge-current-week").textContent = current;
+  $("#challenge-weeks-remaining").textContent = String(progress.weeksRemaining == null ? 52 : progress.weeksRemaining);
+
+  const start = challenge.startDate ? formatDate(challenge.startDate) : "";
+  const end = challenge.endDate ? formatDate(challenge.endDate) : "";
+  let detail = "This group has not started the challenge. An administrator can choose the start date.";
+  if (challenge.status === "scheduled") detail = "The challenge starts " + start + ". Each week is a seven-day period.";
+  else if (challenge.status === "active") detail = "Week " + (progress.currentWeek || 1) + " is underway. " +
+    "The challenge runs " + start + " through " + end + ". Fly only when the location, weather, and conditions are safe.";
+  else if (challenge.status === "ended") detail = "The challenge ended " +
+    formatDate(challenge.endedAt || challenge.endDate) + ". Final weekly totals are shown below.";
+  $("#challenge-progress-detail").textContent = detail;
+
+  const people = Array.isArray(progress.participants) ? progress.participants : [];
+  $("#challenge-participant-stats").innerHTML = people.length
+    ? people.map(function (person) {
+        const isSelf = currentUser && person.id === currentUser.id;
+        return '<article class="challenge-member-row' + (isSelf ? ' is-self' : '') + '">' +
+          '<strong class="challenge-member-name">' + escapeHtml(person.username) + (isSelf ? ' <small>YOU</small>' : '') + '</strong>' +
+          '<span><small>Completed</small><b>' + person.weeksCompleted + ' / 52</b></span>' +
+          '<span><small>Missed</small><b>' + person.weeksMissed + '</b></span>' +
+          '<span><small>Weeks left</small><b>' + person.weeksLeft + '</b></span>' +
+        '</article>';
+      }).join("")
+    : '<p class="muted">No group participants are available yet.</p>';
+}
+
+function renderCoverForOptions() {
+  const field = $("#cover-for-field");
+  const select = $("#cover-for-participant");
+  if (!field || !select) return;
+  const challenge = challengeData && challengeData.challenge;
+  const flightDate = $("#post-flight-date").value;
+  const weekIndex = challengeWeekIndexForDate(challenge, flightDate);
+  const latestDate = challenge && challenge.endedAt && challenge.endedAt < challenge.endDate
+    ? challenge.endedAt
+    : (challenge ? challenge.endDate : "");
+  const eligible = Boolean(
+    challenge && (challenge.status === "active" || challenge.status === "ended") &&
+    challenge.startDate && flightDate >= challenge.startDate && flightDate <= latestDate &&
+    weekIndex >= 0
+  );
+  if (!eligible) {
+    field.hidden = true;
+    select.innerHTML = '<option value="">Just me</option>';
+    return;
+  }
+
+  const priorValue = select.value;
+  const people = challengeData.progress && Array.isArray(challengeData.progress.participants)
+    ? challengeData.progress.participants : [];
+  select.innerHTML = '<option value="">Just me</option>' + people
+    .filter(function (person) { return !currentUser || person.id !== currentUser.id; })
+    .map(function (person) {
+      const alreadyComplete = Array.isArray(person.weekIndices) && person.weekIndices.includes(weekIndex);
+      return '<option value="' + escapeHtml(person.id) + '"' + (alreadyComplete ? ' disabled' : '') + '>' +
+        escapeHtml(person.username) + (alreadyComplete ? ' · already completed this week' : '') + '</option>';
+    }).join("");
+  if (priorValue && Array.from(select.options).some(function (option) {
+    return option.value === priorValue && !option.disabled;
+  })) select.value = priorValue;
+  else select.value = "";
+  field.hidden = false;
+}
+
+async function loadChallengeData() {
+  try {
+    challengeData = await api("/api/challenge");
+    renderChallengeProgress(challengeData);
+    renderCoverForOptions();
+  } catch (error) {
+    if (!$("#challenge-progress-panel").hidden) {
+      $("#challenge-progress-detail").textContent = error.message || "Weekly challenge progress could not be loaded.";
+      $("#challenge-participant-stats").innerHTML = "";
+    }
+    challengeData = null;
+    renderCoverForOptions();
+  }
+}
+
 async function loadGroupPanel() {
   if (!currentUser || !currentUser.groupId) return;
   showMessage($("#group-message"), "", false);
@@ -557,6 +664,7 @@ async function loadGroupPanel() {
       return;
     }
     renderGroupPanel(result.group);
+    await loadChallengeData();
   } catch (error) {
     if (currentUser && currentUser.groupId) {
       $("#app-section").hidden = false;
@@ -820,10 +928,12 @@ function switchView(view) {
     selectedPlanes = [];
     renderSelectedPlanes();
     $("#post-flight-date").value = localDate();
+    $("#cover-for-participant").value = "";
     showMessage($("#post-message"), "", false);
     showMessage($("#photo-message"), "", false);
     loadFlightPlaneOptions();
     loadFlightSpotOptions();
+    loadChallengeData();
   }
   if (isFunPost) {
     showMessage($("#fun-post-message"), "", false);
@@ -1314,13 +1424,13 @@ $("#admin-start-challenge-button").addEventListener("click", async function () {
     return;
   }
   const label = $("#admin-challenge-status").textContent === "Ended" ? "restart" : "start";
-  if (!window.confirm("Are you sure you want to " + label + " the optional 360-day challenge window?")) return;
+  if (!window.confirm("Are you sure you want to " + label + " the optional 52-week challenge?")) return;
   const button = $("#admin-start-challenge-button");
   setBusy(button, true, "Saving…");
   showMessage($("#admin-challenge-message"), "", false);
   try {
     await api("/api/admin/challenge/start", { method: "POST", body: { startDate: startDate } });
-    showMessage($("#admin-challenge-message"), "The 360-day window has been scheduled.", true);
+    showMessage($("#admin-challenge-message"), "The 52-week challenge has been scheduled.", true);
     await loadAdminPanel();
     toast("Challenge window updated.");
   } catch (error) {
@@ -1331,13 +1441,13 @@ $("#admin-start-challenge-button").addEventListener("click", async function () {
 });
 
 $("#admin-end-challenge-button").addEventListener("click", async function () {
-  if (!window.confirm("End the 360-day challenge window now? The group can still use the flight journal.")) return;
+  if (!window.confirm("End the 52-week challenge now? The group can still use the flight journal.")) return;
   const button = $("#admin-end-challenge-button");
   setBusy(button, true, "Ending…");
   showMessage($("#admin-challenge-message"), "", false);
   try {
     await api("/api/admin/challenge/end", { method: "POST", body: {} });
-    showMessage($("#admin-challenge-message"), "The challenge window has ended.", true);
+    showMessage($("#admin-challenge-message"), "The 52-week challenge has ended.", true);
     await loadAdminPanel();
     toast("Challenge ended.");
   } catch (error) {
@@ -1703,6 +1813,8 @@ $("#remove-photo-button").addEventListener("click", function () {
   showMessage($("#photo-message"), "Photo removed. Choose another photo to continue.", false);
 });
 
+$("#post-flight-date").addEventListener("change", renderCoverForOptions);
+
 $("#post-form").addEventListener("submit", async function (event) {
   event.preventDefault();
   // currentTarget is only reliable during the synchronous event dispatch.
@@ -1724,18 +1836,25 @@ $("#post-form").addEventListener("submit", async function (event) {
 
   setBusy(button, true, "Publishing...");
   try {
-    await api("/api/posts", {
+    const published = await api("/api/posts", {
       method: "POST",
       body: {
         flightDate: $("#post-flight-date").value,
         spot: $("#flying-spot").value,
         otherSpot: $("#other-spot").value.trim(),
         planes: selectedPlanes.slice(),
+        coverForUserId: $("#cover-for-participant").value || "",
         description: $("#post-description").value.trim(),
         photoMime: "image/jpeg",
         photoBase64: selectedPhotoBase64
       }
     });
+    const weeklyCredit = published.challengeCredit;
+    const successMessage = weeklyCredit && weeklyCredit.coveredUserCredited
+      ? "Your flight counted for you and " + weeklyCredit.coveredUsername + " (week " + weeklyCredit.weekNumber + ")."
+      : (weeklyCredit && !weeklyCredit.youCredited
+          ? "Flight logged. Your weekly credit was already complete."
+          : "Your flight log has been posted.");
 
     form.reset();
     selectedPlanes = [];
@@ -1747,7 +1866,7 @@ $("#post-form").addEventListener("submit", async function (event) {
     await refreshMyStats();
     feedState = { posts: [], hasMore: false, nextCursor: null, loading: false };
     switchView("feed");
-    toast("Your flight log has been posted.");
+    toast(successMessage);
   } catch (error) {
     showMessage($("#post-message"), error.message, false);
   } finally {
