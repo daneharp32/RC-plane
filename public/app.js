@@ -226,13 +226,11 @@ function renderFunPost(post) {
     ? '<p class="fun-post-text">' + escapeHtml(post.description) + '</p>'
     : "";
   return '<article class="post-card fun-post-card" data-post-id="' + escapeHtml(post.id) + '">' +
-    '<div class="fun-post-banner"><strong>✦ COMMUNITY POST</strong>' +
-      '<span>JUST FOR FUN · NOT PART OF THE FLIGHT CHALLENGE</span></div>' +
     '<header class="post-header fun-post-header">' +
       '<div class="post-author">' +
         avatarMarkup(post.avatarBase64 || "", post.username, "avatar") +
         '<div class="post-author-copy"><strong>' + escapeHtml(post.username) + '</strong>' +
-        '<small>Shared with the group</small></div>' +
+        '<small><span class="community-post-tag">✦ COMMUNITY POST</span></small></div>' +
       '</div>' +
       '<time class="post-time" datetime="' + escapeHtml(post.createdAt) + '">' +
         escapeHtml(formatTimestamp(post.createdAt)) + '</time>' +
