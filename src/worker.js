@@ -625,6 +625,31 @@ async function ensureChallengeCreditsSchema(db) {
   ).run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_challenge_credits_post ON challenge_week_credits(flight_post_id)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_challenge_credits_member ON challenge_week_credits(group_id, challenge_start_date, user_id)").run();
+  await db.prepare(
+    "CREATE TRIGGER IF NOT EXISTS trg_challenge_cover_limit BEFORE INSERT ON challenge_week_credits " +
+    "WHEN NEW.credit_type = 'cover' AND (SELECT COUNT(*) FROM challenge_week_credits " +
+    "WHERE group_id = NEW.group_id AND challenge_start_date = NEW.challenge_start_date " +
+    "AND user_id = NEW.user_id AND credit_type = 'cover') >= 3 " +
+    "BEGIN SELECT RAISE(ABORT, 'cover_limit_reached'); END"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS challenge_cover_requests (" +
+    "id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, " +
+    "challenge_start_date TEXT NOT NULL, week_index INTEGER NOT NULL CHECK(week_index >= 0 AND week_index < 52), " +
+    "requester_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, " +
+    "requested_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, " +
+    "status TEXT NOT NULL CHECK(status IN ('pending','fulfilled','declined','cancelled')), " +
+    "fulfilled_post_id TEXT REFERENCES flight_posts(id) ON DELETE SET NULL, " +
+    "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_challenge_cover_requests_incoming " +
+    "ON challenge_cover_requests(group_id, challenge_start_date, requested_user_id, status, week_index)"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_challenge_cover_requests_outgoing " +
+    "ON challenge_cover_requests(group_id, challenge_start_date, requester_user_id, created_at)"
+  ).run();
 
   const migration = await db.prepare(
     "SELECT name FROM app_migrations WHERE name = 'weekly_challenge_52_weeks_v1'"
@@ -1011,9 +1036,9 @@ function daysBetweenDates(startDate, endDate) {
   return Math.floor((Date.parse(endDate + "T00:00:00.000Z") - Date.parse(startDate + "T00:00:00.000Z")) / 86400000);
 }
 
-async function readChallengeProgress(db, groupId) {
+async function readChallengeProgress(db, groupId, viewerId) {
   const challenge = await readChallengeState(db, groupId);
-  const [memberResult, creditResult] = await Promise.all([
+  const [memberResult, creditResult, requestResult] = await Promise.all([
     db.prepare(
       "SELECT u.id, u.username, COALESCE(up.avatar_base64, '') AS avatar_base64 " +
       "FROM group_members gm JOIN users u ON u.id = gm.user_id " +
@@ -1023,9 +1048,22 @@ async function readChallengeProgress(db, groupId) {
     ).bind(groupId).all(),
     challenge.startDate
       ? db.prepare(
-          "SELECT user_id, week_index FROM challenge_week_credits " +
+          "SELECT user_id, week_index, credit_type FROM challenge_week_credits " +
           "WHERE group_id = ? AND challenge_start_date = ? ORDER BY week_index"
         ).bind(groupId, challenge.startDate).all()
+      : Promise.resolve({ results: [] }),
+    challenge.startDate && viewerId
+      ? db.prepare(
+          "SELECT r.id, r.week_index, r.status, r.created_at, " +
+          "requester.id AS requester_id, requester.username AS requester_username, " +
+          "requested.id AS requested_id, requested.username AS requested_username " +
+          "FROM challenge_cover_requests r " +
+          "JOIN users requester ON requester.id = r.requester_user_id " +
+          "JOIN users requested ON requested.id = r.requested_user_id " +
+          "WHERE r.group_id = ? AND r.challenge_start_date = ? AND " +
+          "((r.requested_user_id = ? AND r.status = 'pending') OR r.requester_user_id = ?) " +
+          "ORDER BY r.created_at DESC LIMIT 100"
+        ).bind(groupId, challenge.startDate, viewerId, viewerId).all()
       : Promise.resolve({ results: [] })
   ]);
 
@@ -1043,13 +1081,18 @@ async function readChallengeProgress(db, groupId) {
   }
 
   const creditMap = new Map();
+  const coverCountMap = new Map();
   for (const row of creditResult.results || []) {
     if (!creditMap.has(row.user_id)) creditMap.set(row.user_id, new Set());
     creditMap.get(row.user_id).add(Number(row.week_index));
+    if (row.credit_type === "cover") {
+      coverCountMap.set(row.user_id, (coverCountMap.get(row.user_id) || 0) + 1);
+    }
   }
 
   const participants = (memberResult.results || []).map(function (row) {
     const weeks = creditMap.get(row.id) || new Set();
+    const coverCount = coverCountMap.get(row.id) || 0;
     let missedWeeks = 0;
     for (let week = 0; week < closedWeeks; week += 1) {
       if (!weeks.has(week)) missedWeeks += 1;
@@ -1062,6 +1105,8 @@ async function readChallengeProgress(db, groupId) {
       weeksCompleted: weeksCompleted,
       weeksMissed: missedWeeks,
       weeksLeft: challenge.status === "ended" ? 0 : Math.max(0, 52 - weeksCompleted - missedWeeks),
+      coverCount: coverCount,
+      coversRemaining: Math.max(0, 3 - coverCount),
       weekIndices: Array.from(weeks).sort(function (a, b) { return a - b; })
     };
   });
@@ -1069,6 +1114,23 @@ async function readChallengeProgress(db, groupId) {
   const currentWeek = challenge.status === "scheduled"
     ? 0
     : (challenge.status === "active" ? Math.min(52, closedWeeks + 1) : closedWeeks);
+  const requests = { incoming: [], outgoing: [] };
+  for (const row of requestResult.results || []) {
+    const item = {
+      id: row.id,
+      weekNumber: Number(row.week_index) + 1,
+      weekIndex: Number(row.week_index),
+      status: row.status,
+      createdAt: row.created_at,
+      requesterId: row.requester_id,
+      requesterUsername: row.requester_username,
+      requestedUserId: row.requested_id,
+      requestedUsername: row.requested_username
+    };
+    if (row.requested_id === viewerId && row.status === "pending") requests.incoming.push(item);
+    if (row.requester_id === viewerId) requests.outgoing.push(item);
+  }
+
   return {
     challenge: challenge,
     progress: {
@@ -1078,12 +1140,13 @@ async function readChallengeProgress(db, groupId) {
       weeksRemaining: challenge.status === "ended" ? 0 : Math.max(0, 52 - closedWeeks),
       weeksNotRun: challenge.status === "ended" ? Math.max(0, 52 - closedWeeks) : 0,
       participants: participants
-    }
+    },
+    requests: requests
   };
 }
 
 async function handleChallengeStatus(env, user) {
-  return json(await readChallengeProgress(env.DB, user.groupId));
+  return json(await readChallengeProgress(env.DB, user.groupId, user.id));
 }
 
 async function readGroupFlyingSpots(db, groupId) {
