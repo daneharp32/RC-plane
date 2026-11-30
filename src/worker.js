@@ -1170,9 +1170,47 @@ async function handleAdminOverview(env, admin) {
 }
 
 async function handleAdminDeletePost(env, admin, postId) {
-  const result = await env.DB.prepare("DELETE FROM flight_posts WHERE id = ? AND group_id = ?")
-    .bind(postId, admin.groupId).run();
-  if (!result.meta || result.meta.changes < 1) return errorResponse("Post not found in this group.", 404);
+  const post = await env.DB.prepare(
+    "SELECT id, user_id, flight_date, post_type FROM flight_posts WHERE id = ? AND group_id = ?"
+  ).bind(postId, admin.groupId).first();
+  if (!post) return errorResponse("Post not found in this group.", 404);
+
+  const statements = [];
+  if (post.post_type === "flight") {
+    const credits = await env.DB.prepare(
+      "SELECT id, challenge_start_date, week_index, user_id, credit_type " +
+      "FROM challenge_week_credits WHERE flight_post_id = ? AND group_id = ?"
+    ).bind(postId, admin.groupId).all();
+
+    for (const credit of credits.results || []) {
+      if (credit.credit_type === "self") {
+        const weekStart = new Date(credit.challenge_start_date + "T00:00:00.000Z");
+        weekStart.setUTCDate(weekStart.getUTCDate() + Number(credit.week_index) * 7);
+        const weekEnd = new Date(weekStart.getTime());
+        weekEnd.setUTCDate(weekEnd.getUTCDate() + 7);
+        const startDate = weekStart.toISOString().slice(0, 10);
+        const endDate = weekEnd.toISOString().slice(0, 10);
+        const replacement = await env.DB.prepare(
+          "SELECT id FROM flight_posts WHERE group_id = ? AND user_id = ? AND post_type = 'flight' " +
+          "AND id <> ? AND flight_date >= ? AND flight_date < ? ORDER BY flight_date, created_at LIMIT 1"
+        ).bind(admin.groupId, credit.user_id, postId, startDate, endDate).first();
+        if (replacement) {
+          statements.push(env.DB.prepare(
+            "UPDATE challenge_week_credits SET flight_post_id = ? WHERE id = ?"
+          ).bind(replacement.id, credit.id));
+        } else {
+          statements.push(env.DB.prepare("DELETE FROM challenge_week_credits WHERE id = ?").bind(credit.id));
+        }
+      } else {
+        // A covered member's credit is tied to this specific flight and is removed with it.
+        statements.push(env.DB.prepare("DELETE FROM challenge_week_credits WHERE id = ?").bind(credit.id));
+      }
+    }
+  }
+  statements.push(env.DB.prepare("DELETE FROM flight_posts WHERE id = ? AND group_id = ?").bind(postId, admin.groupId));
+  const results = await env.DB.batch(statements);
+  const deleteResult = results[results.length - 1];
+  if (!deleteResult.meta || deleteResult.meta.changes < 1) return errorResponse("Post not found in this group.", 404);
   return json({ ok: true });
 }
 
