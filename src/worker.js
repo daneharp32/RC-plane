@@ -1149,6 +1149,90 @@ async function handleChallengeStatus(env, user) {
   return json(await readChallengeProgress(env.DB, user.groupId, user.id));
 }
 
+async function handleCreateChallengeCoverRequest(request, env, user) {
+  const body = await readJson(request);
+  const targetUserId = typeof body.targetUserId === "string" ? body.targetUserId.trim() : "";
+  const weekNumber = Number(body.weekNumber);
+  if (!/^[A-Za-z0-9_-]{10,40}$/.test(targetUserId) || targetUserId === user.id) {
+    return errorResponse("Choose another participant from your group.");
+  }
+  if (!Number.isInteger(weekNumber) || weekNumber < 1 || weekNumber > 52) {
+    return errorResponse("Choose a valid challenge week.");
+  }
+
+  const challenge = await readChallengeState(env.DB, user.groupId);
+  if (challenge.status !== "active" || !challenge.startDate) {
+    return errorResponse("Cover requests are available while the 52-week challenge is active.", 409);
+  }
+  const currentWeekIndex = Math.floor(daysBetweenDates(challenge.startDate, localToday()) / 7);
+  const weekIndex = weekNumber - 1;
+  if (weekIndex < currentWeekIndex || weekIndex > 51) {
+    return errorResponse("You can request cover for the current week or a future week, not a week that has already passed.");
+  }
+
+  const requesterCredit = await env.DB.prepare(
+    "SELECT id FROM challenge_week_credits WHERE group_id = ? AND challenge_start_date = ? AND user_id = ? AND week_index = ?"
+  ).bind(user.groupId, challenge.startDate, user.id, weekIndex).first();
+  if (requesterCredit) {
+    return errorResponse("You already have weekly credit for week " + weekNumber + ".", 409);
+  }
+
+  const coverCount = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM challenge_week_credits " +
+    "WHERE group_id = ? AND challenge_start_date = ? AND user_id = ? AND credit_type = 'cover'"
+  ).bind(user.groupId, challenge.startDate, user.id).first();
+  if ((coverCount && coverCount.total ? coverCount.total : 0) >= 3) {
+    return errorResponse("You have already used all three cover credits for this challenge.", 409);
+  }
+
+  const target = await env.DB.prepare(
+    "SELECT u.id, u.username FROM users u JOIN group_members gm ON gm.user_id = u.id AND gm.group_id = ? " +
+    "LEFT JOIN user_moderation m ON m.user_id = u.id WHERE u.id = ? AND m.user_id IS NULL"
+  ).bind(user.groupId, targetUserId).first();
+  if (!target) return errorResponse("That participant is no longer in your group.", 404);
+
+  const pending = await env.DB.prepare(
+    "SELECT id FROM challenge_cover_requests WHERE group_id = ? AND challenge_start_date = ? " +
+    "AND requester_user_id = ? AND week_index = ? AND status = 'pending'"
+  ).bind(user.groupId, challenge.startDate, user.id, weekIndex).first();
+  if (pending) {
+    return errorResponse("You already have a pending cover request for week " + weekNumber + ". Cancel it before asking someone else.", 409);
+  }
+
+  const id = randomId();
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT INTO challenge_cover_requests " +
+    "(id, group_id, challenge_start_date, week_index, requester_user_id, requested_user_id, status, created_at, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)"
+  ).bind(id, user.groupId, challenge.startDate, weekIndex, user.id, targetUserId, now, now).run();
+
+  return json({
+    ok: true,
+    request: { id: id, weekNumber: weekNumber, requesterUsername: user.username, requestedUsername: target.username }
+  }, 201);
+}
+
+async function handleUpdateChallengeCoverRequest(env, user, requestId, action) {
+  const row = await env.DB.prepare(
+    "SELECT id, requester_user_id, requested_user_id, status FROM challenge_cover_requests " +
+    "WHERE id = ? AND group_id = ?"
+  ).bind(requestId, user.groupId).first();
+  if (!row) return errorResponse("Cover request not found.", 404);
+  if (row.status !== "pending") return errorResponse("That cover request is no longer pending.", 409);
+
+  let status = "";
+  if (action === "cancel" && row.requester_user_id === user.id) status = "cancelled";
+  else if (action === "decline" && row.requested_user_id === user.id) status = "declined";
+  else return errorResponse("You cannot update this cover request.", 403);
+
+  const result = await env.DB.prepare(
+    "UPDATE challenge_cover_requests SET status = ?, updated_at = ? WHERE id = ? AND group_id = ? AND status = 'pending'"
+  ).bind(status, new Date().toISOString(), requestId, user.groupId).run();
+  if (!result.meta || result.meta.changes < 1) return errorResponse("That cover request was already updated.", 409);
+  return json({ ok: true, status: status });
+}
+
 async function readGroupFlyingSpots(db, groupId) {
   const row = await db.prepare(
     "SELECT spots_json FROM group_flying_spots WHERE group_id = ?"
@@ -1456,6 +1540,7 @@ async function handleCreatePost(request, env, user) {
     }
   }
 
+  let coverRequestId = "";
   if (coverForUserId) {
     const coveredMember = await env.DB.prepare(
       "SELECT u.id, u.username FROM users u JOIN group_members gm ON gm.user_id = u.id AND gm.group_id = ? " +
@@ -1469,6 +1554,18 @@ async function handleCreatePost(request, env, user) {
     if (existingCredit) {
       return errorResponse(coveredUsername + " already has weekly credit for that week. Choose someone else or log the flight for yourself.", 409);
     }
+    const coverCount = await env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM challenge_week_credits " +
+      "WHERE group_id = ? AND challenge_start_date = ? AND user_id = ? AND credit_type = 'cover'"
+    ).bind(user.groupId, challengeStartDate, coverForUserId).first();
+    if ((coverCount && coverCount.total ? coverCount.total : 0) >= 3) {
+      return errorResponse(coveredUsername + " has already used all three cover credits for this challenge.", 409);
+    }
+    const pendingRequest = await env.DB.prepare(
+      "SELECT id FROM challenge_cover_requests WHERE group_id = ? AND challenge_start_date = ? " +
+      "AND week_index = ? AND requester_user_id = ? AND requested_user_id = ? AND status = 'pending'"
+    ).bind(user.groupId, challengeStartDate, challengeWeekIndex, coverForUserId, user.id).first();
+    if (pendingRequest) coverRequestId = pendingRequest.id;
   }
 
   const id = randomId();
@@ -1496,6 +1593,12 @@ async function handleCreatePost(request, env, user) {
         "(id, group_id, challenge_start_date, week_index, user_id, flight_post_id, credited_by_user_id, credit_type, created_at) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?, 'cover', ?)"
       ).bind(randomId(), user.groupId, challengeStartDate, challengeWeekIndex, coverForUserId, id, user.id, createdAt));
+      if (coverRequestId) {
+        statements.push(env.DB.prepare(
+          "UPDATE challenge_cover_requests SET status = 'fulfilled', fulfilled_post_id = ?, updated_at = ? " +
+          "WHERE id = ? AND status = 'pending'"
+        ).bind(id, createdAt, coverRequestId));
+      }
     }
   }
 
@@ -1504,6 +1607,9 @@ async function handleCreatePost(request, env, user) {
     writeResults = await env.DB.batch(statements);
   } catch (error) {
     const message = error && error.message ? error.message.toLowerCase() : "";
+    if (message.includes("cover_limit_reached")) {
+      return errorResponse("That participant has already used all three cover credits for this challenge.", 409);
+    }
     if (coverForUserId && (message.includes("unique") || message.includes("constraint"))) {
       return errorResponse("That participant's week was just credited by another flight. Refresh the form and choose someone else.", 409);
     }
@@ -1602,7 +1708,7 @@ async function routeApi(request, env) {
   if (method === "GET" && path === "/api/health") {
     try {
       await env.DB.prepare("SELECT 1 AS ok").first();
-      const requiredTables = ["users", "sessions", "flights", "rate_limits", "flight_posts", "user_moderation", "challenge_settings", "user_profiles", "hangar_planes", "groups", "group_members", "group_bans", "group_challenge_settings", "group_flying_spots", "challenge_week_credits", "app_migrations"];
+      const requiredTables = ["users", "sessions", "flights", "rate_limits", "flight_posts", "user_moderation", "challenge_settings", "user_profiles", "hangar_planes", "groups", "group_members", "group_bans", "group_challenge_settings", "group_flying_spots", "challenge_week_credits", "challenge_cover_requests", "app_migrations"];
       const tableRows = await env.DB.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table'"
       ).all();
@@ -1761,6 +1867,19 @@ async function routeApi(request, env) {
     const auth = await requireGroup(request, env.DB);
     if (auth.response) return auth.response;
     return handleChallengeStatus(env, auth.user);
+  }
+
+  if (method === "POST" && path === "/api/challenge/requests") {
+    const auth = await requireGroup(request, env.DB);
+    if (auth.response) return auth.response;
+    return handleCreateChallengeCoverRequest(request, env, auth.user);
+  }
+
+  const challengeRequestMatch = path.match(/^\/api\/challenge\/requests\/([A-Za-z0-9_-]{10,40})\/(cancel|decline)$/);
+  if (method === "POST" && challengeRequestMatch) {
+    const auth = await requireGroup(request, env.DB);
+    if (auth.response) return auth.response;
+    return handleUpdateChallengeCoverRequest(env, auth.user, challengeRequestMatch[1], challengeRequestMatch[2]);
   }
 
   if (method === "GET" && path === "/api/admin/overview") {
