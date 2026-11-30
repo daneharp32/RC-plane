@@ -1183,26 +1183,22 @@ async function handleAdminDeletePost(env, admin, postId) {
     ).bind(postId, admin.groupId).all();
 
     for (const credit of credits.results || []) {
-      if (credit.credit_type === "self") {
-        const weekStart = new Date(credit.challenge_start_date + "T00:00:00.000Z");
-        weekStart.setUTCDate(weekStart.getUTCDate() + Number(credit.week_index) * 7);
-        const weekEnd = new Date(weekStart.getTime());
-        weekEnd.setUTCDate(weekEnd.getUTCDate() + 7);
-        const startDate = weekStart.toISOString().slice(0, 10);
-        const endDate = weekEnd.toISOString().slice(0, 10);
-        const replacement = await env.DB.prepare(
-          "SELECT id FROM flight_posts WHERE group_id = ? AND user_id = ? AND post_type = 'flight' " +
-          "AND id <> ? AND flight_date >= ? AND flight_date < ? ORDER BY flight_date, created_at LIMIT 1"
-        ).bind(admin.groupId, credit.user_id, postId, startDate, endDate).first();
-        if (replacement) {
-          statements.push(env.DB.prepare(
-            "UPDATE challenge_week_credits SET flight_post_id = ? WHERE id = ?"
-          ).bind(replacement.id, credit.id));
-        } else {
-          statements.push(env.DB.prepare("DELETE FROM challenge_week_credits WHERE id = ?").bind(credit.id));
-        }
+      const weekStart = new Date(credit.challenge_start_date + "T00:00:00.000Z");
+      weekStart.setUTCDate(weekStart.getUTCDate() + Number(credit.week_index) * 7);
+      const weekEnd = new Date(weekStart.getTime());
+      weekEnd.setUTCDate(weekEnd.getUTCDate() + 7);
+      const startDate = weekStart.toISOString().slice(0, 10);
+      const endDate = weekEnd.toISOString().slice(0, 10);
+      const replacement = await env.DB.prepare(
+        "SELECT id FROM flight_posts WHERE group_id = ? AND user_id = ? AND post_type = 'flight' " +
+        "AND id <> ? AND flight_date >= ? AND flight_date < ? ORDER BY flight_date, created_at LIMIT 1"
+      ).bind(admin.groupId, credit.user_id, postId, startDate, endDate).first();
+      if (replacement) {
+        // If the member also logged their own flight, transfer their credit to it.
+        statements.push(env.DB.prepare(
+          "UPDATE challenge_week_credits SET flight_post_id = ?, credited_by_user_id = user_id, credit_type = 'self' WHERE id = ?"
+        ).bind(replacement.id, credit.id));
       } else {
-        // A covered member's credit is tied to this specific flight and is removed with it.
         statements.push(env.DB.prepare("DELETE FROM challenge_week_credits WHERE id = ?").bind(credit.id));
       }
     }
