@@ -761,7 +761,7 @@ function renderChallengeRequestPanels(data) {
           ' · ' + escapeHtml(statusLabels[item.status] || item.status) + '</small></div>' +
           '<div class="challenge-request-actions">' + action + '</div></article>';
       }).join("")
-    : '<p class="muted challenge-no-requests">You haven't sent any requests yet.</p>';
+    : "<p class=\"muted challenge-no-requests\">You haven't sent any requests yet.</p>";
 }
 
 async function loadChallengeData() {
