@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#101923">
   <meta name="description" content="Share completed RC airplane flights with your flying group.">
   <title>Flyers</title>
-  <link rel="stylesheet" href="/styles.css?v=feed-refresh-20261130">
-  <script src="/app.js?v=feed-refresh-20261130" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=weekly-challenge-20261130">
+  <script src="/app.js?v=weekly-challenge-20261130" defer></script>
 </head>
 <body>
   <div class="site-shell">
@@ -250,6 +250,14 @@
               <input id="post-flight-date" name="flightDate" type="date" required>
             </label>
 
+            <label id="cover-for-field" class="field challenge-cover-field" hidden>
+              <span>Also count this flight for <small class="optional-label">Optional</small></span>
+              <select id="cover-for-participant">
+                <option value="">Just me</option>
+              </select>
+              <small id="cover-for-note" class="field-hint">One flight can count for you and one other group member. Each person can receive credit only once per week.</small>
+            </label>
+
             <div class="field photo-field">
               <span>Upload photo <b class="required-mark">*</b></span>
               <label for="post-photo" class="photo-drop" id="photo-drop">
@@ -419,6 +427,24 @@
             </div>
             <span id="group-role-badge" class="admin-badge">Member</span>
           </div>
+
+          <section id="challenge-progress-panel" class="panel challenge-progress-panel">
+            <div class="admin-panel-heading">
+              <div>
+                <p class="eyebrow">WEEKLY FLIGHT CHALLENGE</p>
+                <h3>52-week challenge</h3>
+                <p id="challenge-progress-detail" class="muted">Loading the group's weekly progress…</p>
+              </div>
+              <span id="challenge-progress-status" class="challenge-status">Loading</span>
+            </div>
+            <div class="challenge-overview-stats">
+              <article><span>Current week</span><strong id="challenge-current-week">—</strong></article>
+              <article><span>Weeks remaining</span><strong id="challenge-weeks-remaining">52</strong></article>
+            </div>
+            <div id="challenge-participant-stats" class="challenge-participant-list" aria-live="polite">
+              <p class="muted">Loading participant progress…</p>
+            </div>
+          </section>
 
           <section class="panel group-members-panel group-members-primary">
             <div class="admin-panel-heading">
