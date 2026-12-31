@@ -372,6 +372,50 @@ function renderAdminFlyingSpots(spots) {
     : '<p class="muted">No group flying spots yet. Add the places your group uses above.</p>';
 }
 
+function fillAdminMonthlyChallengeForm() {
+  const select = $("#admin-monthly-challenge-month");
+  const title = $("#admin-monthly-challenge-title");
+  const description = $("#admin-monthly-challenge-description");
+  const save = $("#admin-monthly-challenge-save");
+  if (!select || !title || !description || !save) return;
+  const monthNumber = Number(select.value || 1);
+  const month = adminMonthlyChallenges.find(function (item) { return Number(item.monthNumber) === monthNumber; });
+  title.value = month ? (month.title || "") : "";
+  description.value = month ? (month.description || "") : "";
+  const canEdit = Boolean(month && month.canEdit);
+  title.disabled = !canEdit;
+  description.disabled = !canEdit;
+  select.disabled = adminMonthlyChallenges.length === 0;
+  save.disabled = !canEdit;
+  $("#admin-monthly-challenge-help").textContent = month
+    ? (formatDate(month.startDate) + " – " + formatDate(month.endDate) +
+      (canEdit ? " · This month's activity can be changed." : " · This month is locked from further edits.") +
+      " · " + Number(month.completedCount || 0) + " participant(s) completed.")
+    : "Schedule the 52-week challenge first to configure its 12 monthly activities.";
+}
+
+function renderAdminMonthlyChallenges(monthlyChallenges) {
+  adminMonthlyChallenges = Array.isArray(monthlyChallenges) ? monthlyChallenges : [];
+  const container = $("#admin-monthly-challenge-list");
+  if (!container) return;
+  if (!adminMonthlyChallenges.length) {
+    container.innerHTML = '<p class="muted">Monthly challenges will appear here after the 52-week challenge is scheduled.</p>';
+    $("#admin-monthly-challenge-month").disabled = true;
+  } else {
+    $("#admin-monthly-challenge-month").disabled = false;
+    container.innerHTML = adminMonthlyChallenges.map(function (month) {
+      const label = month.title ? escapeHtml(month.title) : "No challenge set yet";
+      const completed = Number(month.completedCount || 0);
+      const editLabel = month.canEdit ? "Edit" : "View";
+      return '<article class="admin-monthly-challenge-row">' +
+        '<div class="admin-monthly-challenge-copy"><strong>Month ' + month.monthNumber + ' · ' +
+        escapeHtml(formatDate(month.startDate)) + ' – ' + escapeHtml(formatDate(month.endDate)) +
+        '</strong><small>' + label + ' · ' + completed + ' completed</small></div>' +
+        '<button class="button button-quiet button-small" type="button" data-edit-monthly-challenge="' + month.monthNumber + '">' + editLabel + '</button></article>';
+    }).join("");
+  }
+  fillAdminMonthlyChallengeForm();
+}
 function renderAdminOverview(data) {
   renderAdminFlyingSpots(data.flyingSpots || []);
   const challenge = data.challenge || { status: "not_started" };
@@ -408,6 +452,7 @@ function renderAdminOverview(data) {
   $("#admin-start-challenge-button").textContent =
     challenge.status === "ended" ? "Restart 52-week challenge" : "Start 52-week challenge";
   $("#admin-end-challenge-button").hidden = !underway;
+  renderAdminMonthlyChallenges(data.monthlyChallenges || []);
 
   const posts = Array.isArray(data.posts) ? data.posts : [];
   $("#admin-post-count").textContent = String(posts.length);
@@ -812,6 +857,7 @@ async function loadChallengeData() {
     $("#challenge-participant-stats").innerHTML = "";
     challengeData = null;
     renderCoverForOptions();
+    renderMonthlyChallenges([]);
   }
 }
 
