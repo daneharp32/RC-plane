@@ -1293,3 +1293,179 @@ html[data-theme="dark"] .admin-category-heading h3 { color: #e4edf3; }
   .admin-view { gap: 23px; }
   .admin-category-heading { margin-bottom: 11px; }
 }
+
+
+/* Monthly stunt challenges within the 52-week group challenge. */
+.challenge-monthly-panel { padding: 21px; }
+.challenge-monthly-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px;
+}
+.monthly-challenge-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--canvas);
+}
+.monthly-challenge-card.monthly-challenge-current {
+  border-color: #8fb9d1;
+  background: #f1f8fc;
+}
+.monthly-challenge-topline,
+.monthly-challenge-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.monthly-challenge-topline > strong {
+  color: var(--navy);
+  font-size: 11px;
+  font-weight: 850;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.monthly-challenge-status {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border-radius: 20px;
+  background: #edf1f4;
+  color: #5d6c75;
+  font-size: 9px;
+  font-weight: 800;
+}
+.monthly-challenge-current .monthly-challenge-status {
+  background: #dceef7;
+  color: #285e7b;
+}
+.monthly-challenge-dates {
+  margin: -4px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+}
+.monthly-challenge-card h4 {
+  margin: 0;
+  color: var(--navy);
+  font-size: 15px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.monthly-challenge-card h4.monthly-challenge-unset { color: var(--muted); }
+.monthly-challenge-description {
+  margin: 0;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.monthly-challenge-footer {
+  align-items: flex-end;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.monthly-challenge-footer > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+.monthly-challenge-footer strong { color: var(--navy); font-size: 10px; }
+.monthly-challenge-footer small {
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.monthly-challenge-footer .button { flex: 0 0 auto; }
+.monthly-challenge-not_run { opacity: .78; }
+
+.monthly-challenges-admin-panel { min-width: 0; }
+.monthly-challenges-admin-panel form { display: grid; gap: 11px; }
+.monthly-challenges-admin-panel .field { margin: 0; }
+.monthly-challenges-admin-panel textarea {
+  width: 100%;
+  min-height: 82px;
+  resize: vertical;
+}
+.admin-monthly-challenge-list {
+  display: grid;
+  gap: 7px;
+  margin-top: 15px;
+}
+.admin-monthly-challenge-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--canvas);
+}
+.admin-monthly-challenge-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+.admin-monthly-challenge-copy strong {
+  color: var(--navy);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.admin-monthly-challenge-copy small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.admin-monthly-challenge-row .button { flex: 0 0 auto; }
+#admin-monthly-challenge-help {
+  max-width: 270px;
+  line-height: 1.45;
+}
+html[data-theme="dark"] .monthly-challenge-card {
+  border-color: #344653;
+  background: #1b2a35;
+}
+html[data-theme="dark"] .monthly-challenge-card.monthly-challenge-current {
+  border-color: #567d95;
+  background: #203b4a;
+}
+html[data-theme="dark"] .monthly-challenge-topline > strong,
+html[data-theme="dark"] .monthly-challenge-card h4,
+html[data-theme="dark"] .monthly-challenge-footer strong,
+html[data-theme="dark"] .admin-monthly-challenge-copy strong {
+  color: #e4edf3;
+}
+html[data-theme="dark"] .monthly-challenge-status {
+  background: #2c3d48;
+  color: #bdcbd3;
+}
+html[data-theme="dark"] .monthly-challenge-current .monthly-challenge-status {
+  background: #315266;
+  color: #d0eaf8;
+}
+html[data-theme="dark"] .monthly-challenge-footer { border-top-color: #344653; }
+html[data-theme="dark"] .admin-monthly-challenge-row {
+  border-color: #344653;
+  background: #172832;
+}
+@media (max-width: 720px) {
+  .challenge-monthly-panel { padding: 15px; }
+  .challenge-monthly-list { grid-template-columns: 1fr; gap: 9px; }
+  .monthly-challenge-card { padding: 13px; }
+  .monthly-challenge-footer { align-items: stretch; flex-direction: column; }
+  .monthly-challenge-footer .button { width: 100%; }
+  .admin-monthly-challenge-row { align-items: flex-start; }
+  .admin-monthly-challenge-row .button { padding-inline: 10px; }
+  #admin-monthly-challenge-help { max-width: 100%; }
+}
