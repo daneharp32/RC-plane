@@ -32,6 +32,7 @@ function renderDashboardGreeting(username) {
 let selectedPlanes = [];
 let flightHangarPlanes = [];
 let adminFlyingSpots = [];
+let adminMonthlyChallenges = [];
 let challengeData = null;
 let pendingCoverRequest = null;
 let flightPlanesLoadToken = 0;
@@ -566,6 +567,35 @@ function challengeWeekIndexForDate(challenge, dateValue) {
   return index >= 0 && index < 52 ? index : -1;
 }
 
+function renderMonthlyChallenges(monthlyChallenges) {
+  const container = $("#challenge-monthly-list");
+  if (!container) return;
+  const months = Array.isArray(monthlyChallenges) ? monthlyChallenges : [];
+  if (!months.length) {
+    container.innerHTML = '<p class="muted">Monthly challenges will appear here once the administrator schedules the 52-week challenge.</p>';
+    return;
+  }
+  const statusLabels = { current: "Current month", upcoming: "Upcoming", finished: "Finished", not_run: "Not run" };
+  container.innerHTML = months.map(function (month) {
+    const title = month.title ? '<h4>' + escapeHtml(month.title) + '</h4>' : '<h4 class="monthly-challenge-unset">Challenge not set yet</h4>';
+    const description = month.description
+      ? '<p class="monthly-challenge-description">' + escapeHtml(month.description) + '</p>'
+      : '<p class="monthly-challenge-description muted">' + (month.title ? "Your administrator hasn't added extra details." : "An administrator will choose this month's activity.") + '</p>';
+    const completedBy = Array.isArray(month.completedBy) ? month.completedBy : [];
+    const completedNames = completedBy.map(function (person) { return escapeHtml(person.username); }).join(", ");
+    const completedCount = Number(month.completedCount || 0);
+    const completionText = completedCount + " participant" + (completedCount === 1 ? "" : "s") + " completed";
+    const button = month.canComplete
+      ? '<button class="button button-small ' + (month.completedByMe ? 'button-quiet' : 'button-primary') + '" type="button" data-month-completion="' + month.monthNumber + '" data-next-completed="' + (month.completedByMe ? "false" : "true") + '">' + (month.completedByMe ? "Undo completion" : "Mark complete") + '</button>'
+      : "";
+    return '<article class="monthly-challenge-card monthly-challenge-' + escapeHtml(month.periodStatus || "upcoming") + '">' +
+      '<div class="monthly-challenge-topline"><strong>Month ' + month.monthNumber + '</strong><span class="monthly-challenge-status">' + escapeHtml(statusLabels[month.periodStatus] || "Upcoming") + '</span></div>' +
+      '<p class="monthly-challenge-dates">' + escapeHtml(formatDate(month.startDate)) + ' – ' + escapeHtml(formatDate(month.endDate)) + '</p>' +
+      title + description +
+      '<div class="monthly-challenge-footer"><div><strong>' + escapeHtml(completionText) + '</strong>' + (completedNames ? '<small>Completed by: ' + completedNames + '</small>' : '') + '</div>' + button + '</div></article>';
+  }).join("");
+}
+
 function renderChallengeProgress(data) {
   const challenge = data.challenge || { status: "not_started" };
   const progress = data.progress || {};
@@ -613,6 +643,7 @@ function renderChallengeProgress(data) {
     : '<p class="muted">No group participants are available yet.</p>';
 
   renderChallengeRequestPanels(data);
+  renderMonthlyChallenges(data.monthlyChallenges || []);
 }
 
 function renderCoverForOptions() {
