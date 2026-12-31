@@ -1671,6 +1671,65 @@ $("#admin-end-challenge-button").addEventListener("click", async function () {
   }
 });
 
+$("#challenge-monthly-list").addEventListener("click", async function (event) {
+  const button = event.target.closest("[data-month-completion]");
+  if (!button || button.disabled) return;
+  const monthNumber = Number(button.getAttribute("data-month-completion"));
+  const completed = button.getAttribute("data-next-completed") === "true";
+  setBusy(button, true, "Saving…");
+  try {
+    const result = await api("/api/challenge/monthly/" + monthNumber + "/completion", {
+      method: "POST",
+      body: { completed: completed }
+    });
+    if (challengeData) challengeData.monthlyChallenges = result.monthlyChallenges || [];
+    renderMonthlyChallenges(result.monthlyChallenges || []);
+    toast(completed ? "Monthly challenge marked complete." : "Completion removed.");
+  } catch (error) {
+    toast(error.message || "The monthly challenge could not be updated.");
+  } finally {
+    setBusy(button, false);
+  }
+});
+
+$("#admin-monthly-challenge-month").addEventListener("change", fillAdminMonthlyChallengeForm);
+
+$("#admin-monthly-challenge-list").addEventListener("click", function (event) {
+  const button = event.target.closest("[data-edit-monthly-challenge]");
+  if (!button) return;
+  $("#admin-monthly-challenge-month").value = button.getAttribute("data-edit-monthly-challenge");
+  fillAdminMonthlyChallengeForm();
+  $("#admin-monthly-challenge-title").focus();
+});
+
+$("#admin-monthly-challenge-form").addEventListener("submit", async function (event) {
+  event.preventDefault();
+  const monthNumber = Number($("#admin-monthly-challenge-month").value);
+  const title = $("#admin-monthly-challenge-title").value.trim();
+  const description = $("#admin-monthly-challenge-description").value.trim();
+  if (title.length < 3 || title.length > 80) {
+    showMessage($("#admin-monthly-challenge-message"), "Challenge names must be 3–80 characters.", false);
+    return;
+  }
+  const button = $("#admin-monthly-challenge-save");
+  setBusy(button, true, "Saving…");
+  showMessage($("#admin-monthly-challenge-message"), "", false);
+  try {
+    const result = await api("/api/admin/challenge/monthly/" + monthNumber, {
+      method: "POST",
+      body: { title: title, description: description }
+    });
+    renderAdminMonthlyChallenges(result.monthlyChallenges || []);
+    await loadChallengeData();
+    showMessage($("#admin-monthly-challenge-message"), "Month " + monthNumber + " saved.", true);
+    toast("Monthly challenge updated.");
+  } catch (error) {
+    showMessage($("#admin-monthly-challenge-message"), error.message || "The monthly challenge could not be saved.", false);
+  } finally {
+    setBusy(button, false);
+    fillAdminMonthlyChallengeForm();
+  }
+});
 $("#admin-posts-list").addEventListener("click", async function (event) {
   const button = event.target.closest("[data-admin-delete-post]");
   if (!button) return;
