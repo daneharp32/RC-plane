@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#101923">
   <meta name="description" content="Share completed RC airplane flights with your flying group.">
   <title>Flyers</title>
-  <link rel="stylesheet" href="/styles.css?v=admin-categories-20261130">
-  <script src="/app.js?v=optional-photos-20261130" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=monthly-challenge-20261231">
+  <script src="/app.js?v=monthly-challenge-20261231" defer></script>
 </head>
 <body>
   <div class="site-shell">
@@ -532,6 +532,20 @@
             </div>
           </section>
 
+
+          <section class="panel challenge-monthly-panel">
+            <div class="admin-panel-heading">
+              <div>
+                <p class="eyebrow">THIS MONTH'S FLIGHT GOAL</p>
+                <h3>Monthly stunt challenge</h3>
+                <p class="muted">Each month has one group-selected RC flying activity. Only attempt maneuvers that are appropriate for your skill level, aircraft, flying site, and conditions. It's always okay to skip something that isn't safe.</p>
+              </div>
+            </div>
+            <div id="challenge-monthly-list" class="challenge-monthly-list" aria-live="polite">
+              <p class="muted">Loading monthly challenges…</p>
+            </div>
+          </section>
+
           <section class="panel challenge-request-panel">
             <div class="admin-panel-heading">
               <div>
@@ -657,6 +671,53 @@
                 </div>
                 <p id="admin-challenge-message" class="form-message" role="status" aria-live="polite"></p>
               </section>
+
+
+              <section class="panel admin-panel monthly-challenges-admin-panel">
+                <div class="admin-panel-heading">
+                  <div>
+                    <p class="eyebrow">MONTHLY ACTIVITIES</p>
+                    <h3>Monthly stunt challenges</h3>
+                    <p class="muted">Choose one RC flying activity for each of the 12 monthly periods in this group's 52-week challenge.</p>
+                  </div>
+                </div>
+                <form id="admin-monthly-challenge-form">
+                  <label class="field">
+                    <span>Challenge month</span>
+                    <select id="admin-monthly-challenge-month" required>
+                      <option value="1">Month 1</option>
+                      <option value="2">Month 2</option>
+                      <option value="3">Month 3</option>
+                      <option value="4">Month 4</option>
+                      <option value="5">Month 5</option>
+                      <option value="6">Month 6</option>
+                      <option value="7">Month 7</option>
+                      <option value="8">Month 8</option>
+                      <option value="9">Month 9</option>
+                      <option value="10">Month 10</option>
+                      <option value="11">Month 11</option>
+                      <option value="12">Month 12</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Challenge name</span>
+                    <input id="admin-monthly-challenge-title" type="text" minlength="3" maxlength="80" placeholder="e.g. Smooth figure-eight" required>
+                  </label>
+                  <label class="field">
+                    <span>Details or completion criteria</span>
+                    <textarea id="admin-monthly-challenge-description" rows="3" maxlength="800" placeholder="Explain what participants should try to accomplish. Keep it appropriate for the group's aircraft and flying sites."></textarea>
+                  </label>
+                  <div class="admin-spot-save-row">
+                    <small id="admin-monthly-challenge-help">Schedule the 52-week challenge first. Each month is based on its start date.</small>
+                    <button id="admin-monthly-challenge-save" class="button button-primary" type="submit">Save monthly challenge</button>
+                  </div>
+                  <p id="admin-monthly-challenge-message" class="form-message" role="status" aria-live="polite"></p>
+                </form>
+                <div id="admin-monthly-challenge-list" class="admin-monthly-challenge-list" aria-live="polite">
+                  <p class="muted">Monthly challenges will appear here after the 52-week challenge is scheduled.</p>
+                </div>
+              </section>
+
             </div>
           </section>
 
