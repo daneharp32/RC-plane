@@ -767,6 +767,36 @@ async function ensureChallengeCreditsSchema(db) {
   challengeCreditsSchemaReady = true;
 }
 
+
+let monthlyChallengesSchemaReady = false;
+
+async function ensureMonthlyChallengesSchema(db) {
+  if (monthlyChallengesSchemaReady) return;
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS group_monthly_challenges (" +
+    "group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, " +
+    "challenge_start_date TEXT NOT NULL, " +
+    "month_index INTEGER NOT NULL CHECK(month_index >= 0 AND month_index < 12), " +
+    "title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', " +
+    "updated_at TEXT NOT NULL, updated_by TEXT NOT NULL, " +
+    "PRIMARY KEY(group_id, challenge_start_date, month_index))"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS group_monthly_challenge_completions (" +
+    "group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, " +
+    "challenge_start_date TEXT NOT NULL, " +
+    "month_index INTEGER NOT NULL CHECK(month_index >= 0 AND month_index < 12), " +
+    "user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, " +
+    "completed_at TEXT NOT NULL, " +
+    "PRIMARY KEY(group_id, challenge_start_date, month_index, user_id))"
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_monthly_challenge_completions_user " +
+    "ON group_monthly_challenge_completions(group_id, challenge_start_date, user_id)"
+  ).run();
+  monthlyChallengesSchemaReady = true;
+}
+
 async function groupSummary(db, groupId, viewer) {
   const [group, members, bans] = await Promise.all([
     db.prepare(
@@ -1126,6 +1156,37 @@ function daysBetweenDates(startDate, endDate) {
   return Math.floor((Date.parse(endDate + "T00:00:00.000Z") - Date.parse(startDate + "T00:00:00.000Z")) / 86400000);
 }
 
+
+function addMonthsToIsoDate(dateValue, monthOffset) {
+  const parts = dateValue.split("-").map(Number);
+  const firstOfTargetMonth = new Date(Date.UTC(parts[0], parts[1] - 1 + monthOffset, 1));
+  const targetYear = firstOfTargetMonth.getUTCFullYear();
+  const targetMonth = firstOfTargetMonth.getUTCMonth();
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const targetDay = Math.min(parts[2], lastDay);
+  return new Date(Date.UTC(targetYear, targetMonth, targetDay)).toISOString().slice(0, 10);
+}
+
+function monthlyChallengePeriod(challenge, monthIndex) {
+  if (!challenge || !challenge.startDate || monthIndex < 0 || monthIndex >= 12) return null;
+  const startDate = addMonthsToIsoDate(challenge.startDate, monthIndex);
+  const nextStart = addMonthsToIsoDate(challenge.startDate, monthIndex + 1);
+  const end = new Date(nextStart + "T00:00:00.000Z");
+  end.setUTCDate(end.getUTCDate() - 1);
+  let endDate = end.toISOString().slice(0, 10);
+  if (challenge.endDate && endDate > challenge.endDate) endDate = challenge.endDate;
+  return { startDate: startDate, endDate: endDate };
+}
+
+function monthlyChallengeIndexForDate(challenge, dateValue) {
+  if (!challenge || !challenge.startDate || !isValidDate(dateValue)) return -1;
+  for (let index = 0; index < 12; index += 1) {
+    const period = monthlyChallengePeriod(challenge, index);
+    if (period && dateValue >= period.startDate && dateValue <= period.endDate) return index;
+  }
+  return -1;
+}
+
 async function readChallengeProgress(db, groupId, viewerId) {
   const challenge = await readChallengeState(db, groupId);
   const [memberResult, creditResult, requestResult] = await Promise.all([
@@ -1156,6 +1217,21 @@ async function readChallengeProgress(db, groupId, viewerId) {
         ).bind(groupId, challenge.startDate, viewerId, viewerId).all()
       : Promise.resolve({ results: [] })
   ]);
+
+  const monthlyResult = challenge.startDate
+    ? await db.prepare(
+        "SELECT mc.month_index, mc.title, mc.description, " +
+        "cc.user_id AS completion_user_id, cc.completed_at AS completion_at, " +
+        "u.username AS completion_username, gm.user_id AS current_member_id " +
+        "FROM group_monthly_challenges mc " +
+        "LEFT JOIN group_monthly_challenge_completions cc ON cc.group_id = mc.group_id " +
+        "AND cc.challenge_start_date = mc.challenge_start_date AND cc.month_index = mc.month_index " +
+        "LEFT JOIN group_members gm ON gm.group_id = cc.group_id AND gm.user_id = cc.user_id " +
+        "LEFT JOIN users u ON u.id = cc.user_id " +
+        "WHERE mc.group_id = ? AND mc.challenge_start_date = ? " +
+        "ORDER BY mc.month_index, u.username COLLATE NOCASE"
+      ).bind(groupId, challenge.startDate).all()
+    : { results: [] };
 
   const today = localToday();
   let closedWeeks = 0;
@@ -1221,8 +1297,67 @@ async function readChallengeProgress(db, groupId, viewerId) {
     if (row.requester_id === viewerId) requests.outgoing.push(item);
   }
 
+
+  const monthlyMap = new Map();
+  for (const row of monthlyResult.results || []) {
+    const index = Number(row.month_index);
+    if (!monthlyMap.has(index)) {
+      monthlyMap.set(index, {
+        title: row.title || "",
+        description: row.description || "",
+        completedBy: []
+      });
+    }
+    if (row.completion_user_id && row.current_member_id) {
+      const entry = monthlyMap.get(index);
+      entry.completedBy.push({
+        id: row.completion_user_id,
+        username: row.completion_username || "Participant",
+        completedAt: row.completion_at || null
+      });
+    }
+  }
+  const todayForMonthly = localToday();
+  const currentMonthIndex = challenge.status === "active"
+    ? monthlyChallengeIndexForDate(challenge, todayForMonthly)
+    : -1;
+  const monthlyChallenges = challenge.startDate
+    ? Array.from({ length: 12 }, function (_unused, index) {
+        const period = monthlyChallengePeriod(challenge, index);
+        const saved = monthlyMap.get(index) || { title: "", description: "", completedBy: [] };
+        const completedBy = saved.completedBy || [];
+        let periodStatus = "upcoming";
+        if (challenge.status === "scheduled" || todayForMonthly < period.startDate) {
+          periodStatus = "upcoming";
+        } else if (challenge.status === "active" && index === currentMonthIndex) {
+          periodStatus = "current";
+        } else if (challenge.status === "ended" && challenge.endedAt &&
+            period.startDate > challenge.endedAt) {
+          periodStatus = "not_run";
+        } else {
+          periodStatus = "finished";
+        }
+        const canEdit = (challenge.status === "scheduled" || challenge.status === "active") &&
+          (challenge.status !== "active" || period.endDate >= todayForMonthly);
+        return {
+          monthNumber: index + 1,
+          startDate: period.startDate,
+          endDate: period.endDate,
+          title: saved.title || "",
+          description: saved.description || "",
+          completedCount: completedBy.length,
+          completedBy: completedBy,
+          completedByMe: Boolean(viewerId && completedBy.some(function (person) { return person.id === viewerId; })),
+          periodStatus: periodStatus,
+          canComplete: Boolean(challenge.status === "active" && index === currentMonthIndex && saved.title),
+          canEdit: canEdit
+        };
+      })
+    : [];
+
   return {
     challenge: challenge,
+    monthlyChallenges: monthlyChallenges,
     progress: {
       totalWeeks: 52,
       currentWeek: currentWeek,
@@ -1237,6 +1372,84 @@ async function readChallengeProgress(db, groupId, viewerId) {
 
 async function handleChallengeStatus(env, user) {
   return json(await readChallengeProgress(env.DB, user.groupId, user.id));
+}
+
+
+async function handleUpdateMonthlyChallenge(request, env, admin, monthNumber) {
+  const body = await readJson(request, 5000);
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  const description = typeof body.description === "string" ? body.description.trim() : "";
+  const monthIndex = Number(monthNumber) - 1;
+  if (!Number.isInteger(monthIndex) || monthIndex < 0 || monthIndex >= 12) {
+    return errorResponse("Choose a valid challenge month.");
+  }
+  if (title.length < 3 || title.length > 80) {
+    return errorResponse("Monthly challenge names must be 3–80 characters.");
+  }
+  if (description.length > 800) {
+    return errorResponse("Monthly challenge details must be 800 characters or fewer.");
+  }
+
+  const challenge = await readChallengeState(env.DB, admin.groupId);
+  if (!challenge.startDate || (challenge.status !== "scheduled" && challenge.status !== "active")) {
+    return errorResponse("Schedule or start the 52-week challenge before setting its monthly activities.", 409);
+  }
+  const period = monthlyChallengePeriod(challenge, monthIndex);
+  if (challenge.status === "active" && period.endDate < localToday()) {
+    return errorResponse("Past monthly challenges can no longer be changed.", 409);
+  }
+
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT INTO group_monthly_challenges " +
+    "(group_id, challenge_start_date, month_index, title, description, updated_at, updated_by) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?) " +
+    "ON CONFLICT(group_id, challenge_start_date, month_index) DO UPDATE SET " +
+    "title = excluded.title, description = excluded.description, " +
+    "updated_at = excluded.updated_at, updated_by = excluded.updated_by"
+  ).bind(admin.groupId, challenge.startDate, monthIndex, title, description, now, admin.id).run();
+
+  const updated = await readChallengeProgress(env.DB, admin.groupId, admin.id);
+  return json({ ok: true, monthlyChallenges: updated.monthlyChallenges });
+}
+
+async function handleUpdateMonthlyChallengeCompletion(request, env, user, monthNumber) {
+  const body = await readJson(request, 1000);
+  if (typeof body.completed !== "boolean") {
+    return errorResponse("Choose whether this monthly challenge is complete.");
+  }
+  const monthIndex = Number(monthNumber) - 1;
+  if (!Number.isInteger(monthIndex) || monthIndex < 0 || monthIndex >= 12) {
+    return errorResponse("Choose a valid challenge month.");
+  }
+
+  const challenge = await readChallengeState(env.DB, user.groupId);
+  if (challenge.status !== "active" || !challenge.startDate) {
+    return errorResponse("Monthly challenges can only be checked off while the 52-week challenge is active.", 409);
+  }
+  const currentMonthIndex = monthlyChallengeIndexForDate(challenge, localToday());
+  if (currentMonthIndex !== monthIndex) {
+    return errorResponse("You can only update the challenge for the current month.", 409);
+  }
+  const monthly = await env.DB.prepare(
+    "SELECT title FROM group_monthly_challenges WHERE group_id = ? AND challenge_start_date = ? AND month_index = ?"
+  ).bind(user.groupId, challenge.startDate, monthIndex).first();
+  if (!monthly) return errorResponse("The administrator has not set this month's challenge yet.", 409);
+
+  if (body.completed) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO group_monthly_challenge_completions " +
+      "(group_id, challenge_start_date, month_index, user_id, completed_at) VALUES (?, ?, ?, ?, ?)"
+    ).bind(user.groupId, challenge.startDate, monthIndex, user.id, new Date().toISOString()).run();
+  } else {
+    await env.DB.prepare(
+      "DELETE FROM group_monthly_challenge_completions " +
+      "WHERE group_id = ? AND challenge_start_date = ? AND month_index = ? AND user_id = ?"
+    ).bind(user.groupId, challenge.startDate, monthIndex, user.id).run();
+  }
+
+  const updated = await readChallengeProgress(env.DB, user.groupId, user.id);
+  return json({ ok: true, monthlyChallenges: updated.monthlyChallenges });
 }
 
 async function handleCreateChallengeCoverRequest(request, env, user) {
@@ -1398,6 +1611,7 @@ async function handleAdminOverview(env, admin) {
   return json({
     challenge: challengeData.challenge,
     progress: challengeData.progress,
+    monthlyChallenges: challengeData.monthlyChallenges,
     flyingSpots: flyingSpots,
     posts: posts.results || [],
     users: (users.results || []).map(function (row) {
@@ -1871,11 +2085,12 @@ async function routeApi(request, env) {
   await ensureProfileHangarSchema(env.DB);
   await ensureGroupSchema(env.DB);
   await ensureChallengeCreditsSchema(env.DB);
+  await ensureMonthlyChallengesSchema(env.DB);
 
   if (method === "GET" && path === "/api/health") {
     try {
       await env.DB.prepare("SELECT 1 AS ok").first();
-      const requiredTables = ["users", "sessions", "flights", "rate_limits", "flight_posts", "photo_post_daily_limits", "user_moderation", "challenge_settings", "user_profiles", "hangar_planes", "groups", "group_members", "group_bans", "group_challenge_settings", "group_flying_spots", "challenge_week_credits", "challenge_cover_requests", "app_migrations"];
+      const requiredTables = ["users", "sessions", "flights", "rate_limits", "flight_posts", "photo_post_daily_limits", "user_moderation", "challenge_settings", "user_profiles", "hangar_planes", "groups", "group_members", "group_bans", "group_challenge_settings", "group_flying_spots", "challenge_week_credits", "challenge_cover_requests", "group_monthly_challenges", "group_monthly_challenge_completions", "app_migrations"];
       const tableRows = await env.DB.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table'"
       ).all();
@@ -2036,6 +2251,13 @@ async function routeApi(request, env) {
     return handleChallengeStatus(env, auth.user);
   }
 
+  const monthlyCompletionMatch = path.match(/^\/api\/challenge\/monthly\/([1-9]|1[0-2])\/completion$/);
+  if (method === "POST" && monthlyCompletionMatch) {
+    const auth = await requireGroup(request, env.DB);
+    if (auth.response) return auth.response;
+    return handleUpdateMonthlyChallengeCompletion(request, env, auth.user, monthlyCompletionMatch[1]);
+  }
+
   if (method === "POST" && path === "/api/challenge/requests") {
     const auth = await requireGroup(request, env.DB);
     if (auth.response) return auth.response;
@@ -2059,6 +2281,13 @@ async function routeApi(request, env) {
     const auth = await requireAdmin(request, env);
     if (auth.response) return auth.response;
     return handleUpdateGroupFlyingSpots(request, env, auth.user);
+  }
+
+  const adminMonthlyChallengeMatch = path.match(/^\/api\/admin\/challenge\/monthly\/([1-9]|1[0-2])$/);
+  if (method === "POST" && adminMonthlyChallengeMatch) {
+    const auth = await requireAdmin(request, env);
+    if (auth.response) return auth.response;
+    return handleUpdateMonthlyChallenge(request, env, auth.user, adminMonthlyChallengeMatch[1]);
   }
 
   if (method === "POST" && path === "/api/admin/challenge/start") {
