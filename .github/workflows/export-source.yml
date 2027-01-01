@@ -1,4 +1,5 @@
 name: Export Flyers source ZIP
+# Triggered after the workflow file is installed on main.
 
 on:
   push:
