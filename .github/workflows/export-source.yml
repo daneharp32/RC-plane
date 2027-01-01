@@ -27,6 +27,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Flyers-Website-Source
-          path: \${{ runner.temp }}/Flyers-Website-Source.zip
+          path: ${{ runner.temp }}/Flyers-Website-Source.zip
           if-no-files-found: error
           retention-days: 7
